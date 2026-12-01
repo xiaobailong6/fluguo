@@ -2,9 +2,11 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 
 import '../app_motion.dart';
 import '../app_scope.dart';
+import '../app_spring.dart';
 import '../theme/glass_style.dart';
 import 'glass/glass_surface.dart';
 import 'text_metrics.dart';
@@ -37,6 +39,7 @@ class AppNotice {
     this._style,
     this._foreground,
     this._reduced,
+    this._television,
   );
 
   final OverlayState? _overlay;
@@ -44,6 +47,7 @@ class AppNotice {
   final GlassStyle _style;
   final Color _foreground;
   final bool _reduced;
+  final bool _television;
   static final _active = Expando<_NoticeHandle>();
 
   static AppNotice of(BuildContext context) {
@@ -96,6 +100,7 @@ class AppNotice {
       ),
       colors.foreground,
       AppMotion.reduced(context),
+      scope?.television ?? false,
     );
   }
 
@@ -162,6 +167,7 @@ class AppNotice {
             style: handle.notice._style,
             foreground: handle.notice._foreground,
             reduced: handle.notice._reduced,
+            television: handle.notice._television,
             actionLabel: handle.actionLabel,
             onAction: handle.onAction,
             onClose: handle.dismiss,
@@ -262,6 +268,7 @@ class _NoticeBubble extends StatefulWidget {
   const _NoticeBubble({
     super.key,
     required this.reduced,
+    required this.television,
     required this.message,
     required this.style,
     required this.foreground,
@@ -276,6 +283,7 @@ class _NoticeBubble extends StatefulWidget {
   final VoidCallback onClose;
   final VoidCallback onDispose;
   final bool reduced;
+  final bool television;
 
   /// 可撤销操作的文案；为空时气泡只显示一行消息。
   final String? actionLabel;
@@ -286,41 +294,100 @@ class _NoticeBubble extends StatefulWidget {
 }
 
 class _NoticeBubbleState extends State<_NoticeBubble>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin, WidgetsBindingObserver {
   late final AnimationController _controller;
+  late final _slide = AppSpring(vsync: this, value: 0);
+  late final _motion = Listenable.merge([_controller, _slide]);
   bool _exiting = false;
+  bool _initialized = false;
+  bool _mediaReduced = false;
+  bool _tickerEnabled = true;
+  bool _foreground = true;
   VoidCallback? _onExit;
+
+  bool get _animate =>
+      !widget.reduced && !_mediaReduced && _tickerEnabled && _foreground;
+
+  Duration _duration(Duration normal) => !_animate
+      ? Duration.zero
+      : widget.television && normal > AppMotion.televisionMax
+      ? AppMotion.televisionMax
+      : normal;
 
   @override
   void initState() {
     super.initState();
-    _controller =
-        AnimationController(
-            vsync: this,
-            duration: widget.reduced ? Duration.zero : AppMotion.enter,
-            reverseDuration: widget.reduced ? Duration.zero : AppMotion.exit,
-          )
-          ..addStatusListener((status) {
-            if (status == AnimationStatus.dismissed && _exiting) {
-              _onExit?.call();
-            }
-          })
-          ..forward();
+    WidgetsBinding.instance.addObserver(this);
+    final state = WidgetsBinding.instance.lifecycleState;
+    _foreground = state == null || state == AppLifecycleState.resumed;
+    _controller = AnimationController(vsync: this)
+      ..addStatusListener((status) {
+        if (status == AnimationStatus.dismissed && _exiting) {
+          _finishExit();
+        }
+      });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _mediaReduced =
+        MediaQuery.disableAnimationsOf(context) ||
+        MediaQuery.accessibleNavigationOf(context);
+    _tickerEnabled = TickerMode.valuesOf(context).enabled;
+    _syncMotion();
+    if (!_initialized) {
+      _initialized = true;
+      _controller.forward();
+      _slide.animateTo(1, duration: _duration(AppMotion.enter), bounce: .4);
+    }
+  }
+
+  void _syncMotion() {
+    _slide.enabled = _animate;
+    _controller.duration = _duration(AppMotion.enter);
+    _controller.reverseDuration = _duration(AppMotion.exit);
+    if (!_animate) _controller.value = _exiting ? 0 : 1;
+  }
+
+  void _finishExit() {
+    // 减少动画或隐藏状态可能在 build 中变化，不能在此时拆除根 Overlay。
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _exiting && _controller.isDismissed) _onExit?.call();
+      });
+    } else {
+      _onExit?.call();
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    _syncMotion();
   }
 
   void reveal() {
     _onExit = null;
     setState(() => _exiting = false);
     _controller.forward();
+    // 复用 Prism 式连续弹簧；退出途中被新消息接替时保留当前位移和速度。
+    _slide.animateTo(1, duration: _duration(AppMotion.enter), bounce: .4);
   }
 
   void dismiss(VoidCallback onExit) {
     if (_exiting) return;
     setState(() => _exiting = true);
     _onExit = onExit;
-    if (widget.reduced || _controller.value == 0) {
+    if (!_animate || _controller.value == 0) {
       onExit();
     } else {
+      _slide.animateTo(
+        0,
+        duration: _duration(AppMotion.exit) * _controller.value,
+        bounce: 0,
+      );
       _controller.reverse();
     }
   }
@@ -328,15 +395,13 @@ class _NoticeBubbleState extends State<_NoticeBubble>
   @override
   void didUpdateWidget(covariant _NoticeBubble oldWidget) {
     super.didUpdateWidget(oldWidget);
-    _controller.duration = widget.reduced ? Duration.zero : AppMotion.enter;
-    _controller.reverseDuration = widget.reduced
-        ? Duration.zero
-        : AppMotion.exit;
-    if (widget.reduced && !_exiting) _controller.value = 1;
+    _syncMotion();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _slide.dispose();
     _controller.dispose();
     widget.onDispose();
     super.dispose();
@@ -375,7 +440,7 @@ class _NoticeBubbleState extends State<_NoticeBubble>
       child: Align(
         alignment: Alignment.topCenter,
         child: AnimatedSize(
-          duration: widget.reduced ? Duration.zero : AppMotion.state,
+          duration: _duration(AppMotion.state),
           curve: AppMotion.curve,
           alignment: Alignment.topCenter,
           child: SizedBox(
@@ -386,7 +451,7 @@ class _NoticeBubbleState extends State<_NoticeBubble>
               child: IgnorePointer(
                 ignoring: _exiting,
                 child: AnimatedBuilder(
-                  animation: _controller,
+                  animation: _motion,
                   builder: (context, child) {
                     final value = AppMotion.curve.transform(_controller.value);
                     return Opacity(
@@ -394,7 +459,9 @@ class _NoticeBubbleState extends State<_NoticeBubble>
                       child: Transform.translate(
                         offset: Offset(
                           0,
-                          widget.reduced ? 0 : -4 * (1 - value),
+                          _animate
+                              ? -4 * (1 - _slide.value.clamp(0.0, 1.08))
+                              : 0,
                         ),
                         child: child,
                       ),

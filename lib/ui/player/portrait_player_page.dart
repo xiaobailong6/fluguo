@@ -12,6 +12,7 @@ import '../../models.dart';
 import '../../playback_session.dart';
 import '../app_scope.dart';
 import '../app_motion.dart';
+import '../widgets/press_slider_thumb.dart';
 import '../downloads/download_actions.dart';
 import '../theme/app_theme.dart';
 import '../widgets/follow_button.dart';
@@ -961,8 +962,11 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
         thumbColor: colors.primary,
         inactiveTrackColor: Colors.white.withValues(alpha: .25),
         secondaryActiveTrackColor: Colors.white.withValues(alpha: .4),
-        thumbShape: RoundSliderThumbShape(
+        thumbShape: PressSliderThumb(
           enabledThumbRadius: dragging ? 10 : 6,
+          restingRadius: 6,
+          activeRadius: 10,
+          animate: !AppMotion.reduced(context),
         ),
         overlayShape: SliderComponentShape.noOverlay,
         trackShape: const RoundedRectSliderTrackShape(),

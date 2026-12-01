@@ -20,6 +20,7 @@ import '../widgets/follow_button.dart';
 import '../widgets/glass/glass_header.dart';
 import '../widgets/page_header.dart';
 import '../widgets/source_bar.dart';
+import '../widgets/skeleton_pulse.dart';
 import '../widgets/status_view.dart';
 import '../widgets/local_content_transition.dart';
 import '../widgets/failure_recovery.dart';
@@ -605,29 +606,59 @@ class ExplorePageState extends State<ExplorePage> with WidgetsBindingObserver {
     final desktop = AppScope.formFactorOf(context) == FormFactor.window;
     return LayoutBuilder(
       builder: (context, constraints) {
-        final scroll = CustomScrollView(
-          key: PageStorageKey((
-            widget.store.profileEpoch,
-            explore.source?.id,
-            television ? 'television' : tab.id,
-          )),
-          controller: controller,
-          physics: const AlwaysScrollableScrollPhysics(),
-          slivers: [
-            if (_paged)
-              _headerInset(tab, topInset)
-            else if (topInset > 0)
-              SliverToBoxAdapter(child: SizedBox(height: topInset)),
-            // 电视的分类始终占据同一个 sliver；加载结果或续看卡变化不迁移焦点。
-            if (televisionTabs != null)
-              SliverPadding(
-                padding: const EdgeInsets.only(top: 8),
-                sliver: SliverToBoxAdapter(child: televisionTabs),
-              ),
-            if (status != null)
-              SliverFillRemaining(hasScrollBody: false, child: status)
-            else if (loading) ...[
-              if (tab.id == recommendTab.id)
+        final scroll = SkeletonPulse(
+          active:
+              loading && tab.id == explore.tab.id && _tabActive && _routeActive,
+          builder: (context, opacity) => CustomScrollView(
+            key: PageStorageKey((
+              widget.store.profileEpoch,
+              explore.source?.id,
+              television ? 'television' : tab.id,
+            )),
+            controller: controller,
+            physics: const AlwaysScrollableScrollPhysics(),
+            slivers: [
+              if (_paged)
+                _headerInset(tab, topInset)
+              else if (topInset > 0)
+                SliverToBoxAdapter(child: SizedBox(height: topInset)),
+              // 电视的分类始终占据同一个 sliver；加载结果或续看卡变化不迁移焦点。
+              if (televisionTabs != null)
+                SliverPadding(
+                  padding: const EdgeInsets.only(top: 8),
+                  sliver: SliverToBoxAdapter(child: televisionTabs),
+                ),
+              if (status != null)
+                SliverFillRemaining(hasScrollBody: false, child: status)
+              else if (loading) ...[
+                if (tab.id == recommendTab.id)
+                  SliverPadding(
+                    padding: EdgeInsets.fromLTRB(
+                      inset,
+                      phone ? 12 : 16,
+                      inset,
+                      0,
+                    ),
+                    sliver: SliverToBoxAdapter(
+                      child: ExploreHeroSkeleton(opacity: opacity),
+                    ),
+                  ),
+                SliverPadding(
+                  padding: EdgeInsets.fromLTRB(
+                    inset,
+                    tab.id == recommendTab.id
+                        ? (desktop ? 20 : 16)
+                        : (phone ? 12 : 16),
+                    inset,
+                    16 + bottomBarInset(context),
+                  ),
+                  sliver: DramaSkeletonGrid(
+                    width: constraints.maxWidth - inset * 2,
+                    showLabel: tab.id != recommendTab.id,
+                    opacity: opacity,
+                  ),
+                ),
+              ] else ...[
                 SliverPadding(
                   padding: EdgeInsets.fromLTRB(
                     inset,
@@ -635,116 +666,100 @@ class ExplorePageState extends State<ExplorePage> with WidgetsBindingObserver {
                     inset,
                     0,
                   ),
-                  sliver: const SliverToBoxAdapter(
-                    child: ExploreHeroSkeleton(),
-                  ),
-                ),
-              SliverPadding(
-                padding: EdgeInsets.fromLTRB(
-                  inset,
-                  tab.id == recommendTab.id
-                      ? (desktop ? 20 : 16)
-                      : (phone ? 12 : 16),
-                  inset,
-                  16 + bottomBarInset(context),
-                ),
-                sliver: DramaSkeletonGrid(
-                  width: constraints.maxWidth - inset * 2,
-                  showLabel: tab.id != recommendTab.id,
-                ),
-              ),
-            ] else ...[
-              SliverPadding(
-                padding: EdgeInsets.fromLTRB(inset, phone ? 12 : 16, inset, 0),
-                sliver: SliverToBoxAdapter(
-                  // 大卡片的出现、消失和内容切换共用一套过渡：Fade + 上滑 + 微缩放，
-                  // 高度变化交给 AnimatedSize，整块卡片不再“啪”地插入或消失。
-                  child: _heroSize(
-                    context,
-                    AnimatedSwitcher(
-                      key: const ValueKey('explore-hero-motion'),
-                      duration: AppMotion.duration(
-                        context,
-                        AppMotion.heroEnter,
-                      ),
-                      reverseDuration: AppMotion.duration(
-                        context,
-                        AppMotion.heroExit,
-                      ),
-                      switchInCurve: AppMotion.curve,
-                      switchOutCurve: AppMotion.exitCurve,
-                      layoutBuilder: (current, previous) => Stack(
-                        alignment: Alignment.topCenter,
-                        children: [
-                          for (final child in previous) child,
-                          ?current,
-                        ],
-                      ),
-                      transitionBuilder: (child, animation) {
-                        if (AppMotion.reduced(context)) return child;
-                        final curved = CurvedAnimation(
-                          parent: animation,
-                          curve: AppMotion.curve,
-                          reverseCurve: AppMotion.exitCurve,
-                        );
-                        return FadeTransition(
-                          opacity: curved,
-                          child: SlideTransition(
-                            position: Tween(
-                              begin: const Offset(0, .12),
-                              end: Offset.zero,
-                            ).animate(curved),
-                            child: ScaleTransition(
-                              scale: Tween(
-                                begin: .97,
-                                end: 1.0,
+                  sliver: SliverToBoxAdapter(
+                    // 大卡片的出现、消失和内容切换共用一套过渡：Fade + 上滑 + 微缩放，
+                    // 高度变化交给 AnimatedSize，整块卡片不再“啪”地插入或消失。
+                    child: _heroSize(
+                      context,
+                      AnimatedSwitcher(
+                        key: const ValueKey('explore-hero-motion'),
+                        duration: AppMotion.duration(
+                          context,
+                          AppMotion.heroEnter,
+                        ),
+                        reverseDuration: AppMotion.duration(
+                          context,
+                          AppMotion.heroExit,
+                        ),
+                        switchInCurve: AppMotion.curve,
+                        switchOutCurve: AppMotion.exitCurve,
+                        layoutBuilder: (current, previous) => Stack(
+                          alignment: Alignment.topCenter,
+                          children: [
+                            for (final child in previous) child,
+                            ?current,
+                          ],
+                        ),
+                        transitionBuilder: (child, animation) {
+                          if (AppMotion.reduced(context)) return child;
+                          final curved = CurvedAnimation(
+                            parent: animation,
+                            curve: AppMotion.curve,
+                            reverseCurve: AppMotion.exitCurve,
+                          );
+                          return FadeTransition(
+                            opacity: curved,
+                            child: SlideTransition(
+                              position: Tween(
+                                begin: const Offset(0, .12),
+                                end: Offset.zero,
                               ).animate(curved),
-                              alignment: Alignment.topCenter,
-                              child: child,
+                              child: ScaleTransition(
+                                scale: Tween(
+                                  begin: .97,
+                                  end: 1.0,
+                                ).animate(curved),
+                                alignment: Alignment.topCenter,
+                                child: child,
+                              ),
                             ),
-                          ),
-                        );
-                      },
-                      child: hero ?? const SizedBox(width: double.infinity),
+                          );
+                        },
+                        child: hero ?? const SizedBox(width: double.infinity),
+                      ),
                     ),
                   ),
                 ),
-              ),
-              SliverPadding(
-                padding: EdgeInsets.fromLTRB(
-                  inset,
-                  desktop ? 20 : 16,
-                  inset,
-                  0,
-                ),
-                sliver: DramaSliverGrid(
-                  store: widget.store,
-                  width: constraints.maxWidth - inset * 2,
-                  items: items,
-                  rankOf: (drama) => explore.rankIn(tab, drama),
-                  autofocus: television && hero == null,
-                  onOpen: _open,
-                  onMore: (entry) =>
-                      showFollowMenu(context, widget.store, entry.$1, entry.$2),
-                ),
-              ),
-              SliverPadding(
-                padding: EdgeInsets.fromLTRB(
-                  inset,
-                  8,
-                  inset,
-                  (television ? 27 : 16) + bottomBarInset(context),
-                ),
-                sliver: SliverToBoxAdapter(
-                  child: FeedFooter(
-                    feed: feed!,
+                SliverPadding(
+                  padding: EdgeInsets.fromLTRB(
+                    inset,
+                    desktop ? 20 : 16,
+                    inset,
+                    0,
+                  ),
+                  sliver: DramaSliverGrid(
                     store: widget.store,
-                    source: explore.source,
+                    width: constraints.maxWidth - inset * 2,
+                    items: items,
+                    rankOf: (drama) => explore.rankIn(tab, drama),
+                    autofocus: television && hero == null,
+                    onOpen: _open,
+                    onMore: (entry) => showFollowMenu(
+                      context,
+                      widget.store,
+                      entry.$1,
+                      entry.$2,
+                    ),
                   ),
                 ),
-              ),
+                SliverPadding(
+                  padding: EdgeInsets.fromLTRB(
+                    inset,
+                    8,
+                    inset,
+                    (television ? 27 : 16) + bottomBarInset(context),
+                  ),
+                  sliver: SliverToBoxAdapter(
+                    child: FeedFooter(
+                      feed: feed!,
+                      store: widget.store,
+                      source: explore.source,
+                    ),
+                  ),
+                ),
+              ],
             ],
-          ],
+          ),
         );
         return Stack(
           children: [

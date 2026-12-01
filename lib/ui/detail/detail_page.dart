@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import '../widgets/button_feedback.dart';
 import '../widgets/app_notice.dart';
 import 'package:flutter/services.dart';
 
@@ -1332,40 +1333,46 @@ class _DetailPageState extends State<DetailPage> {
         : '立即播放';
     return FocusRing(
       radius: m.button / 2,
-      child: FilledButton.icon(
-        key: const ValueKey('detail-play'),
-        focusNode: focusNode,
-        onPressed: _ready
-            ? () => _play(details.resumeIndex, resume: true)
-            : null,
-        style: FilledButton.styleFrom(
-          minimumSize: Size(0, m.button),
-          iconSize: m.buttonIcon,
-          textStyle: TextStyle(
-            fontSize: m.buttonText,
-            fontWeight: FontWeight.w700,
+      child: ButtonFeedback(
+        builder: (context, feedback) => FilledButton.icon(
+          statesController: feedback,
+          key: const ValueKey('detail-play'),
+          focusNode: focusNode,
+          onPressed: feedback.wrap(
+            _ready ? () => _play(details.resumeIndex, resume: true) : null,
           ),
+          style: FilledButton.styleFrom(
+            minimumSize: Size(0, m.button),
+            iconSize: m.buttonIcon,
+            textStyle: TextStyle(
+              fontSize: m.buttonText,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          icon: const Icon(Icons.play_arrow_rounded),
+          label: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
         ),
-        icon: const Icon(Icons.play_arrow_rounded),
-        label: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
       ),
     );
   }
 
   Widget _downloadButton(_Metrics m) => FocusRing(
     radius: m.button / 2,
-    child: FilledButton.tonalIcon(
-      onPressed: _ready ? _download : null,
-      style: FilledButton.styleFrom(
-        minimumSize: Size(0, m.button),
-        iconSize: m.buttonIcon - 2,
-        textStyle: TextStyle(
-          fontSize: m.buttonText - 1,
-          fontWeight: FontWeight.w600,
+    child: ButtonFeedback(
+      builder: (context, feedback) => FilledButton.tonalIcon(
+        statesController: feedback,
+        onPressed: feedback.wrap(_ready ? _download : null),
+        style: FilledButton.styleFrom(
+          minimumSize: Size(0, m.button),
+          iconSize: m.buttonIcon - 2,
+          textStyle: TextStyle(
+            fontSize: m.buttonText - 1,
+            fontWeight: FontWeight.w600,
+          ),
         ),
+        icon: const Icon(Icons.download_rounded),
+        label: const Text('下载选集'),
       ),
-      icon: const Icon(Icons.download_rounded),
-      label: const Text('下载选集'),
     ),
   );
 

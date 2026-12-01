@@ -7,6 +7,7 @@ import '../../cover_loader.dart';
 import '../../models.dart';
 import '../app_motion.dart';
 import '../app_scope.dart';
+import 'status_mark.dart';
 
 const vipGold = Color(0xFFF6C86B);
 const onVipGold = Color(0xFF40300D);
@@ -109,7 +110,13 @@ class DramaCover extends StatelessWidget {
               top: followed ? 42 : 0,
               child: RankBadge(rank: rank),
             ),
-          if (followed) const Positioned(left: 6, top: 6, child: FollowHeart()),
+          Positioned(
+            left: 6,
+            top: 6,
+            width: 30,
+            height: 30,
+            child: StatusMark(visible: followed, child: const FollowHeart()),
+          ),
         ],
       ),
     );

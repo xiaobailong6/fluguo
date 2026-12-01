@@ -10,7 +10,7 @@ retargeting approach from `_Spring` in chen08209/prism_ui
 The reference repository declares GPL-3.0 and the reference file has no separate
 per-file author notice. The local adaptation adds a finite-duration residual
 correction, lifecycle handling and existing application motion policies.
-Only the existing press feedback, navigation indicator and state icons use it;
+The press feedback, navigation indicator, state icons and fixed-slot status marks use it;
 Prism's widget library, shaders, theme and input recognizers are not bundled.
 The GPL-3.0 license text is retained in the project's `LICENSE`.
 
@@ -20,6 +20,23 @@ Its local displacement curve uses the critically damped step response with the
 same endpoint correction approach as `AppSpring`, driven by the existing route
 animation. It does not copy Prism's dialog scaling, route controller or glass
 rendering implementation.
+
+The interaction completion in `button_feedback.dart`, `press_feedback_controller.dart`
+and `status_mark.dart` applies that local spring to existing Material controls and
+decorative marks. Accepted quick taps add a bounded local impulse without delaying
+the original callback. `press_slider_thumb.dart` borrows the activation-only painting
+idea from Prism's `lib/slider.dart`, using the existing Flutter Material slider's
+animation and thumb painter. It does not copy Prism's track appearance, gestures,
+semantics or value calculations. Reference: the same local 0.1.3 source above.
+
+`app_notice.dart` borrows the bounded spring-settling idea from Prism's
+`lib/banner.dart`, through the local `AppSpring`. Notification replacement,
+timers, actions, opacity and layout remain local; the banner queue, stacking,
+swipe recognizers and size animation are not copied.
+`skeleton_pulse.dart` adapts the cosine opacity rhythm from Prism's
+`lib/skeleton.dart` with a gentler 0.72–1 range and one controller per loading
+region. Local visibility, lifecycle, accessibility and television policies
+stop the pulse. Existing skeleton geometry and colors are retained.
 
 ## Douyin request signature
 

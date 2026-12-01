@@ -47,6 +47,7 @@ class AppSpring extends ChangeNotifier
     double target, {
     required Duration duration,
     double bounce = .18,
+    double? initialVelocity,
   }) {
     assert(target.isFinite);
     assert(bounce >= 0 && bounce < 1);
@@ -55,12 +56,14 @@ class AppSpring extends ChangeNotifier
       return;
     }
     final seconds = duration.inMicroseconds / Duration.microsecondsPerSecond;
-    if (target == _target &&
+    assert(initialVelocity == null || initialVelocity.isFinite);
+    if (initialVelocity == null &&
+        target == _target &&
         (_simulation?.seconds == seconds ||
             (_simulation == null && _value == target))) {
       return;
     }
-    final speed = velocity;
+    final speed = initialVelocity ?? velocity;
     _target = target;
     _simulation = _TimedSpring(
       from: _value,

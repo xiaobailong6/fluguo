@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import '../widgets/button_feedback.dart';
 
 import '../../models.dart';
 import '../app_scope.dart';
@@ -206,25 +207,28 @@ class ExploreHero extends StatelessWidget {
                 Flexible(
                   child: FocusRing(
                     radius: 999,
-                    child: FilledButton.icon(
-                      autofocus: television,
-                      onPressed: onPlay,
-                      style: FilledButton.styleFrom(
-                        backgroundColor: colors.primaryFixedDim,
-                        foregroundColor: colors.onPrimaryFixed,
-                        minimumSize: buttonSize,
-                        padding: EdgeInsets.fromLTRB(14 * k, 0, 20 * k, 0),
-                        iconSize: 18 * k,
-                        textStyle: TextStyle(
-                          fontSize: metrics.meta,
-                          fontWeight: FontWeight.w700,
+                    child: ButtonFeedback(
+                      builder: (context, feedback) => FilledButton.icon(
+                        statesController: feedback,
+                        autofocus: television,
+                        onPressed: feedback.wrap(onPlay),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: colors.primaryFixedDim,
+                          foregroundColor: colors.onPrimaryFixed,
+                          minimumSize: buttonSize,
+                          padding: EdgeInsets.fromLTRB(14 * k, 0, 20 * k, 0),
+                          iconSize: 18 * k,
+                          textStyle: TextStyle(
+                            fontSize: metrics.meta,
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
-                      ),
-                      icon: const Icon(Icons.play_arrow_rounded),
-                      label: Text(
-                        action,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                        icon: const Icon(Icons.play_arrow_rounded),
+                        label: Text(
+                          action,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
                     ),
                   ),
@@ -232,16 +236,19 @@ class ExploreHero extends StatelessWidget {
                 if (metrics.detail)
                   FocusRing(
                     radius: 999,
-                    child: FilledButton(
-                      onPressed: onDetail,
-                      style: FilledButton.styleFrom(
-                        backgroundColor: Colors.white.withValues(alpha: 0.16),
-                        foregroundColor: Colors.white,
-                        minimumSize: buttonSize,
-                        padding: EdgeInsets.symmetric(horizontal: 20 * k),
-                        textStyle: TextStyle(fontSize: metrics.meta),
+                    child: ButtonFeedback(
+                      builder: (context, feedback) => FilledButton(
+                        statesController: feedback,
+                        onPressed: feedback.wrap(onDetail),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: Colors.white.withValues(alpha: 0.16),
+                          foregroundColor: Colors.white,
+                          minimumSize: buttonSize,
+                          padding: EdgeInsets.symmetric(horizontal: 20 * k),
+                          textStyle: TextStyle(fontSize: metrics.meta),
+                        ),
+                        child: const Text('详情'),
                       ),
-                      child: const Text('详情'),
                     ),
                   ),
               ],
@@ -329,7 +336,12 @@ class ExploreHero extends StatelessWidget {
 
 /// 推荐页首次加载时预留大卡片，网格不会在推荐数据返回后被整块挤下去。
 class ExploreHeroSkeleton extends StatelessWidget {
-  const ExploreHeroSkeleton({super.key});
+  const ExploreHeroSkeleton({
+    super.key,
+    this.opacity = kAlwaysCompleteAnimation,
+  });
+
+  final Animation<double> opacity;
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
@@ -337,10 +349,13 @@ class ExploreHeroSkeleton extends StatelessWidget {
       final (metrics, k) = ExploreHero._layout(context, constraints.maxWidth);
       final colors = Theme.of(context).colorScheme;
       final scaler = MediaQuery.textScalerOf(context);
-      Widget block({double radius = 4}) => DecoratedBox(
-        decoration: BoxDecoration(
-          color: colors.surfaceContainerHighest,
-          borderRadius: BorderRadius.circular(radius),
+      Widget block({double radius = 4}) => FadeTransition(
+        opacity: opacity,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: colors.surfaceContainerHighest,
+            borderRadius: BorderRadius.circular(radius),
+          ),
         ),
       );
       final info = Column(

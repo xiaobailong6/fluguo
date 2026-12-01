@@ -146,16 +146,18 @@ class DramaSliverGrid extends StatelessWidget {
   }
 }
 
-/// 首屏占位与真实网格共用列数、海报比例和字体高度；静态绘制，不启动常驻动画。
+/// 首屏占位与真实网格共用列数、海报比例和字体高度；动画由加载区域共享。
 class DramaSkeletonGrid extends StatelessWidget {
   const DramaSkeletonGrid({
     super.key,
     required this.width,
     this.showLabel = true,
+    this.opacity = kAlwaysCompleteAnimation,
   });
 
   final double width;
   final bool showLabel;
+  final Animation<double> opacity;
 
   @override
   Widget build(BuildContext context) {
@@ -211,24 +213,27 @@ class DramaSkeletonGrid extends StatelessWidget {
           ),
           itemCount: columns * 3,
           itemBuilder: (context, index) => ExcludeSemantics(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                AspectRatio(
-                  aspectRatio: 2 / 3,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: colors.surfaceContainerHighest,
-                      borderRadius: BorderRadius.circular(12),
+            child: FadeTransition(
+              opacity: opacity,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  AspectRatio(
+                    aspectRatio: 2 / 3,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: colors.surfaceContainerHighest,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
                     ),
                   ),
-                ),
-                const SizedBox(height: 9),
-                bar(.88, titleHeight),
-                bar(.6, titleHeight),
-                const SizedBox(height: 4),
-                bar(.42, subtitleHeight),
-              ],
+                  const SizedBox(height: 9),
+                  bar(.88, titleHeight),
+                  bar(.6, titleHeight),
+                  const SizedBox(height: 4),
+                  bar(.42, subtitleHeight),
+                ],
+              ),
             ),
           ),
         ),

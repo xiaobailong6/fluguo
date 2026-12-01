@@ -8,6 +8,9 @@ import 'cover_image.dart';
 import 'focus_ring.dart';
 import 'poster_menu.dart';
 import 'poster_menu_lifecycle.dart';
+import 'glass/glass_feedback.dart';
+import 'press_feedback_controller.dart';
+import 'status_mark.dart';
 
 const _coverRadius = 12.0;
 
@@ -85,6 +88,7 @@ class _PosterButtonState extends State<_PosterButton> {
   bool _pressed = false;
   final _menuKey = GlobalKey();
   final _menuActivity = PosterMenuActivity();
+  final _feedback = PressFeedbackController();
 
   void _openMenu([Offset? anchor]) {
     if (!mounted || widget.onMore == null || _menuActivity.busy) return;
@@ -105,12 +109,14 @@ class _PosterButtonState extends State<_PosterButton> {
   @override
   void dispose() {
     _menuActivity.dispose();
+    _feedback.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final visible = focusVisible(_focused);
+    final television = AppScope.of(context).television;
     final layer = _pressed ? 0.12 : (_hovered ? 0.08 : 0.0);
     final button = GestureDetector(
       onLongPressStart: widget.onLongPress != null
@@ -119,9 +125,10 @@ class _PosterButtonState extends State<_PosterButton> {
           ? null
           : (details) => _openMenu(details.globalPosition),
       child: InkWell(
+        statesController: _feedback,
         focusNode: widget.focusNode,
         autofocus: widget.autofocus,
-        onTap: widget.onTap,
+        onTap: _feedback.wrap(widget.onTap),
         onSecondaryTap: widget.showMenuButton || widget.onMore == null
             ? null
             : _openMenu,
@@ -208,7 +215,13 @@ class _PosterButtonState extends State<_PosterButton> {
             ),
           )
         : null;
-    final tappable = menu == null ? button : Stack(children: [button, menu]);
+    final content = GlassFeedback(
+      controller: _feedback,
+      decorate: false,
+      scaleOnPress: !television,
+      child: button,
+    );
+    final tappable = menu == null ? content : Stack(children: [content, menu]);
     final shortcuts = <ShortcutActivator, VoidCallback>{};
     if (widget.onMore != null) {
       shortcuts[const SingleActivator(LogicalKeyboardKey.contextMenu)] =
@@ -220,11 +233,11 @@ class _PosterButtonState extends State<_PosterButton> {
       child: CallbackShortcuts(
         bindings: shortcuts,
         child: AnimatedScale(
-          scale: AppMotion.reduced(context)
+          scale: AppMotion.reduced(context) || !television
               ? 1
               : _pressed
               ? .965
-              : visible && AppScope.of(context).television
+              : visible
               ? 1.06
               : 1,
           duration: AppMotion.duration(
@@ -453,8 +466,16 @@ class ProgressPoster extends StatelessWidget {
           children: [
             cover ??
                 DramaCover(drama: drama, radius: _coverRadius, details: false),
-            if (followed && !sourceOnlyMark)
-              const Positioned(left: 6, top: 6, child: FollowHeart()),
+            Positioned(
+              left: 6,
+              top: 6,
+              width: 30,
+              height: 30,
+              child: StatusMark(
+                visible: followed && !sourceOnlyMark,
+                child: const FollowHeart(),
+              ),
+            ),
             if (tag != null ||
                 status != null ||
                 badge != null && selected == null)
@@ -636,41 +657,48 @@ class ProgressPoster extends StatelessWidget {
                   ),
                 ),
               ),
-            if (selected case final selected?) ...[
-              if (selected)
-                IgnorePointer(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(_coverRadius),
-                      border: Border.all(color: colors.primary, width: 3),
-                    ),
-                  ),
+            StatusMark(
+              visible: selected == true,
+              scale: false,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(_coverRadius),
+                  border: Border.all(color: colors.primary, width: 3),
                 ),
-              Positioned(
-                right: 8,
-                top: 8,
-                child: Container(
+              ),
+            ),
+            Positioned(
+              right: 8,
+              top: 8,
+              width: 26,
+              height: 26,
+              child: StatusMark(
+                visible: selected != null,
+                child: AnimatedContainer(
+                  duration: AppMotion.of(context, AppMotion.state),
+                  curve: AppMotion.navigationCurve,
                   width: 26,
                   height: 26,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    color: selected
+                    color: selected == true
                         ? colors.primary
                         : Colors.black.withValues(alpha: 0.35),
-                    border: selected
+                    border: selected == true
                         ? null
                         : Border.all(color: Colors.white, width: 2),
                   ),
-                  child: selected
-                      ? Icon(
-                          Icons.check_rounded,
-                          size: 18,
-                          color: colors.onPrimary,
-                        )
-                      : null,
+                  child: StatusMark(
+                    visible: selected == true,
+                    child: Icon(
+                      Icons.check_rounded,
+                      size: 18,
+                      color: colors.onPrimary,
+                    ),
+                  ),
                 ),
               ),
-            ],
+            ),
           ],
         ),
         label:

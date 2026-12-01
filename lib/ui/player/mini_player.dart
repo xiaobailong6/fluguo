@@ -8,6 +8,7 @@ import 'package:window_manager/window_manager.dart';
 import '../../picture_in_picture.dart';
 import '../../playback_session.dart';
 import '../app_motion.dart';
+import '../widgets/press_slider_thumb.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/state_icon.dart';
 import 'playback_handle.dart';
@@ -235,7 +236,10 @@ class _MiniWindowViewState extends State<MiniWindowView> {
         activeTrackColor: colors.primary,
         thumbColor: colors.primary,
         inactiveTrackColor: Colors.white.withValues(alpha: .25),
-        thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
+        thumbShape: PressSliderThumb(
+          enabledThumbRadius: 5,
+          animate: !AppMotion.reduced(context),
+        ),
         overlayShape: const RoundSliderOverlayShape(overlayRadius: 10),
       ),
       child: Slider(

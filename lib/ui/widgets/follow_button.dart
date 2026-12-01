@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'button_feedback.dart';
 import 'app_notice.dart';
 
 import '../../local_store.dart';
@@ -115,40 +116,43 @@ class FollowPill extends StatelessWidget {
       final corner = radius ?? height / 2;
       return FocusRing(
         radius: corner,
-        child: FilledButton.tonalIcon(
-          key: const ValueKey('follow-toggle'),
-          focusNode: focusNode,
-          onPressed: () {
-            _toggle(context, store, drama);
-            onToggled?.call();
-          },
-          style: FilledButton.styleFrom(
-            minimumSize: Size(0, height),
-            padding: EdgeInsets.fromLTRB(height / 4, 0, height * 0.35, 0),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(corner),
-            ),
-            iconSize: height * 0.45,
-            textStyle: TextStyle(
-              fontSize: height >= 44 ? 15 : 14,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          icon: StateIcon(
-            followed ? Icons.bookmark_rounded : Icons.bookmark_border_rounded,
-          ),
-          label: Stack(
-            alignment: Alignment.center,
-            children: [
-              const Visibility(
-                visible: false,
-                maintainSize: true,
-                maintainAnimation: true,
-                maintainState: true,
-                child: Text('已追剧'),
+        child: ButtonFeedback(
+          builder: (context, feedback) => FilledButton.tonalIcon(
+            statesController: feedback,
+            key: const ValueKey('follow-toggle'),
+            focusNode: focusNode,
+            onPressed: feedback.wrap(() {
+              _toggle(context, store, drama);
+              onToggled?.call();
+            }),
+            style: FilledButton.styleFrom(
+              minimumSize: Size(0, height),
+              padding: EdgeInsets.fromLTRB(height / 4, 0, height * 0.35, 0),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(corner),
               ),
-              Text(followed ? '已追剧' : '追剧'),
-            ],
+              iconSize: height * 0.45,
+              textStyle: TextStyle(
+                fontSize: height >= 44 ? 15 : 14,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            icon: StateIcon(
+              followed ? Icons.bookmark_rounded : Icons.bookmark_border_rounded,
+            ),
+            label: Stack(
+              alignment: Alignment.center,
+              children: [
+                const Visibility(
+                  visible: false,
+                  maintainSize: true,
+                  maintainAnimation: true,
+                  maintainState: true,
+                  child: Text('已追剧'),
+                ),
+                Text(followed ? '已追剧' : '追剧'),
+              ],
+            ),
           ),
         ),
       );
@@ -182,14 +186,17 @@ class FollowIcon extends StatelessWidget {
         label: followed ? '已追剧，轻点取消' : '追剧',
         button: true,
         excludeSemantics: true,
-        child: IconButton(
-          key: const ValueKey('follow-toggle'),
-          onPressed: () => _toggle(context, store, drama),
-          style: IconButton.styleFrom(fixedSize: Size.square(extent)),
-          icon: StateIcon(
-            followed ? Icons.bookmark_rounded : Icons.bookmark_add_outlined,
-            size: size,
-            color: followed ? activeColor : color,
+        child: ButtonFeedback(
+          builder: (context, feedback) => IconButton(
+            statesController: feedback,
+            key: const ValueKey('follow-toggle'),
+            onPressed: feedback.wrap(() => _toggle(context, store, drama)),
+            style: IconButton.styleFrom(fixedSize: Size.square(extent)),
+            icon: StateIcon(
+              followed ? Icons.bookmark_rounded : Icons.bookmark_add_outlined,
+              size: size,
+              color: followed ? activeColor : color,
+            ),
           ),
         ),
       );

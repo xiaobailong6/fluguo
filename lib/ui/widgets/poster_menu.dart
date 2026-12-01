@@ -6,6 +6,7 @@ import '../app_motion.dart';
 import '../theme/glass_style.dart';
 import 'glass/glass_surface.dart';
 import 'poster_menu_lifecycle.dart';
+import 'button_feedback.dart';
 
 /// 海报菜单共用尺寸：视觉紧凑，交互区域仍保留触控与遥控焦点空间。
 abstract final class PosterMenuMetrics {
@@ -62,28 +63,30 @@ class PosterMenuButton extends StatelessWidget {
   Widget build(BuildContext context) => SizedBox(
     width: PosterMenuMetrics.touchTarget,
     height: PosterMenuMetrics.touchTarget,
-    child: IconButton(
-      tooltip: tooltip,
-      onPressed: onPressed,
-      padding: EdgeInsets.zero,
-      alignment: Alignment.topRight,
-      iconSize: PosterMenuMetrics.buttonSize * scale,
-      color:
-          color ??
-          Theme.of(context).colorScheme.onSurface.withValues(alpha: .88),
-      icon: SizedBox(
-        key: visualKey,
-        width: PosterMenuMetrics.buttonSize * scale,
-        height: PosterMenuMetrics.buttonSize * scale,
-        child: GlassSurface(
-          role: GlassRole.chrome,
-          radius: GlassRadius.pill,
-          interactive: true,
-          style: GlassStyleResolver.preset(context, GlassPreset.control),
-          child: Center(
-            child: Icon(
-              Icons.more_horiz_rounded,
-              size: PosterMenuMetrics.buttonIconSize * scale,
+    child: ButtonFeedback(
+      builder: (context, feedback) => IconButton(
+        statesController: feedback,
+        tooltip: tooltip,
+        onPressed: feedback.wrap(onPressed),
+        padding: EdgeInsets.zero,
+        alignment: Alignment.topRight,
+        iconSize: PosterMenuMetrics.buttonSize * scale,
+        color:
+            color ??
+            Theme.of(context).colorScheme.onSurface.withValues(alpha: .88),
+        icon: SizedBox(
+          key: visualKey,
+          width: PosterMenuMetrics.buttonSize * scale,
+          height: PosterMenuMetrics.buttonSize * scale,
+          child: GlassSurface(
+            role: GlassRole.chrome,
+            radius: GlassRadius.pill,
+            style: GlassStyleResolver.preset(context, GlassPreset.control),
+            child: Center(
+              child: Icon(
+                Icons.more_horiz_rounded,
+                size: PosterMenuMetrics.buttonIconSize * scale,
+              ),
             ),
           ),
         ),

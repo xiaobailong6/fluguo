@@ -15,6 +15,7 @@ import 'playback_handle.dart';
 import 'player_stats_label.dart';
 import 'swipe_controls.dart';
 import '../app_motion.dart';
+import '../widgets/press_slider_thumb.dart';
 import '../widgets/glass/glass_feedback.dart';
 import 'player_video.dart';
 import 'sleep_timer_options.dart';
@@ -769,7 +770,10 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
         thumbColor: colors.primary,
         inactiveTrackColor: Colors.white.withValues(alpha: .25),
         secondaryActiveTrackColor: Colors.white.withValues(alpha: .4),
-        thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 8),
+        thumbShape: PressSliderThumb(
+          enabledThumbRadius: 8,
+          animate: !AppMotion.reduced(context),
+        ),
         overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
       ),
       child: Slider(
@@ -1149,8 +1153,9 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
                   activeTrackColor: Colors.white,
                   thumbColor: Colors.white,
                   inactiveTrackColor: Colors.white.withValues(alpha: .25),
-                  thumbShape: const RoundSliderThumbShape(
+                  thumbShape: PressSliderThumb(
                     enabledThumbRadius: 7,
+                    animate: !AppMotion.reduced(context),
                   ),
                   overlayShape: const RoundSliderOverlayShape(
                     overlayRadius: 12,
