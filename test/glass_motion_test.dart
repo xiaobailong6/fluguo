@@ -6,6 +6,7 @@ import 'package:duanju_app/ui/theme/glass_style.dart';
 import 'package:duanju_app/ui/widgets/glass/glass_feedback.dart';
 import 'package:duanju_app/ui/widgets/glass/glass_selection_track.dart';
 import 'package:duanju_app/ui/widgets/glass/glass_surface.dart';
+import 'package:duanju_app/ui/widgets/paint_scale.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -125,11 +126,11 @@ void main() {
         tester.getCenter(find.text('tab1')),
       );
       await tester.pump();
-      for (final scale in tester.widgetList<AnimatedScale>(
-        find.byType(AnimatedScale),
+      expect(find.byType(PaintScale), findsNWidgets(3));
+      for (final scale in tester.widgetList<PaintScale>(
+        find.byType(PaintScale),
       )) {
         expect(scale.scale, 1);
-        expect(scale.duration, Duration.zero);
       }
       await gesture.cancel();
       await tester.pumpAndSettle();
@@ -168,8 +169,9 @@ void main() {
     final gesture = await tester.startGesture(
       tester.getCenter(find.text('action')),
     );
-    await tester.pump(const Duration(milliseconds: 110));
-    expect(tester.widget<AnimatedScale>(find.byType(AnimatedScale)).scale, .96);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 120));
+    expect(tester.widget<PaintScale>(find.byType(PaintScale)).scale, .96);
     await gesture.cancel();
     await tester.pumpAndSettle();
     expect(taps, 0);
@@ -179,7 +181,7 @@ void main() {
     final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
     await mouse.addPointer(location: tester.getCenter(find.text('action')));
     await tester.pumpAndSettle();
-    expect(tester.widget<AnimatedScale>(find.byType(AnimatedScale)).scale, 1);
+    expect(tester.widget<PaintScale>(find.byType(PaintScale)).scale, 1);
     expect(childBuilds, 1);
     await mouse.removePointer();
     await tester.drag(find.byType(ListView), const Offset(0, -150));
@@ -198,7 +200,7 @@ void main() {
       tester.getCenter(find.text('disabled')),
     );
     await tester.pumpAndSettle();
-    expect(tester.widget<AnimatedScale>(find.byType(AnimatedScale)).scale, 1);
+    expect(tester.widget<PaintScale>(find.byType(PaintScale)).scale, 1);
     await disabled.up();
     await tester.pumpWidget(const SizedBox.shrink());
     scroll.dispose();

@@ -173,6 +173,7 @@ class PictureInPicture extends ChangeNotifier {
               await AppDevice.channel.invokeMethod<void>('setMiniWindow', {
                 'enabled': true,
                 'aspect': ratio,
+                'alwaysOnTop': WindowOnTop.instance.committedMiniPreferred,
                 if (frame != null) ...{
                   'left': frame.left.round(),
                   'top': frame.top.round(),

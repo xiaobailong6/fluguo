@@ -116,12 +116,12 @@ class SettingsSection extends StatelessWidget {
                       ),
                     ),
                   ),
-                  if (WindowOnTop.supported())
+                  if (WindowOnTop.supported()) ...[
                     ListenableBuilder(
                       listenable: WindowOnTop.instance,
                       builder: (context, _) => SwitchTile(
                         title: '窗口置顶',
-                        subtitle: '让应用保持在其他窗口上方；小窗播放始终置顶',
+                        subtitle: '让普通窗口保持在其他窗口上方',
                         value: WindowOnTop.instance.value,
                         onChanged: (value) => saveSetting(
                           context,
@@ -129,6 +129,19 @@ class SettingsSection extends StatelessWidget {
                         ),
                       ),
                     ),
+                    ListenableBuilder(
+                      listenable: WindowOnTop.instance,
+                      builder: (context, _) => SwitchTile(
+                        title: '小窗置顶',
+                        subtitle: '让小窗播放保持在其他窗口上方',
+                        value: WindowOnTop.instance.miniPreferred,
+                        onChanged: (value) => saveSetting(
+                          context,
+                          () => WindowOnTop.instance.setMiniPreferred(value),
+                        ),
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ],
@@ -371,6 +384,16 @@ class SettingsSection extends StatelessWidget {
                 : null,
           ),
           DownloadExportSetting(store: store),
+          if (AppScope.of(context).repository.supportsOfflineDanmaku)
+            SwitchTile(
+              title: '下载后缓存弹幕',
+              subtitle: canDownload ? '自动补齐红果分集的离线弹幕，缓存失败可在下载页更新' : _noDownload,
+              value: preferences.danmaku,
+              onChanged: canDownload
+                  ? (value) =>
+                        savePreferences(preferences.copyWith(danmaku: value))
+                  : null,
+            ),
           if (AppDevice.supportsVideoExport() &&
               canDownload &&
               store.autoExport)

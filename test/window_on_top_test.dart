@@ -7,6 +7,73 @@ import 'package:shared_preferences/shared_preferences.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('普通窗口置顶与小窗独立，退出小窗恢复主窗口偏好', () async {
+    SharedPreferences.setMockInitialValues({});
+    final applied = <bool>[];
+    final setting = WindowOnTop(apply: (value) async => applied.add(value));
+    addTearDown(setting.dispose);
+    await setting.initialize();
+    expect(setting.miniPreferred, isTrue);
+    await setting.setPreferred(true);
+    await setting.setMiniPreferred(false);
+    expect(applied.last, isTrue);
+    await setting.transitionPictureInPicture(
+      enabled: true,
+      transition: () async {},
+    );
+    expect(applied.last, isFalse);
+    await setting.transitionPictureInPicture(
+      enabled: false,
+      transition: () async {},
+    );
+    expect(applied.last, isTrue);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getBool(WindowOnTop.miniPreferenceKey), isFalse);
+  });
+
+  test('小窗保存失败回滚且后续转换仍可用', () async {
+    final applied = <bool>[];
+    final setting = WindowOnTop(
+      apply: (value) async => applied.add(value),
+      saveMini: (value) async {
+        if (!value) throw StateError('save failed');
+      },
+    );
+    addTearDown(setting.dispose);
+    await setting.transitionPictureInPicture(
+      enabled: true,
+      transition: () async {},
+    );
+    await expectLater(setting.setMiniPreferred(false), throwsStateError);
+    expect(setting.miniPreferred, isTrue);
+    expect(applied.last, isTrue);
+    await setting.transitionPictureInPicture(
+      enabled: false,
+      transition: () async {},
+    );
+    expect(applied.last, isFalse);
+  });
+
+  test('进入小窗排队时的偏好更新按顺序生效', () async {
+    final release = Completer<void>();
+    final applied = <bool>[];
+    final setting = WindowOnTop(
+      apply: (value) async => applied.add(value),
+      saveMini: (_) async {},
+    );
+    addTearDown(setting.dispose);
+    final entering = setting.transitionPictureInPicture(
+      enabled: true,
+      transition: () => release.future,
+    );
+    final change = setting.setMiniPreferred(false);
+    release.complete();
+    await entering;
+    await change;
+    expect(setting.committedMiniPreferred, isFalse);
+    expect(applied.last, isFalse);
+  });
+
   test('独立键默认关闭，保存后可恢复，不改旧偏好', () async {
     SharedPreferences.setMockInitialValues({'unrelated': 'keep'});
     final applied = <bool>[];

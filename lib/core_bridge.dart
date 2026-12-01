@@ -44,6 +44,13 @@ abstract class AppRepository {
     bool online = false,
   }) async => null;
   Future<void> cancelDanmaku() async {}
+  bool get supportsOfflineDanmaku => false;
+  Future<DownloadJob> cacheDownloadDanmaku(
+    DownloadJob job,
+    int durationMs, {
+    bool automatic = false,
+  }) async => throw AppFailure('当前核心不支持离线弹幕');
+  Future<void> cancelDownloadDanmaku({bool automatic = false}) async {}
   Future<DanmakuPage> danmaku(
     PlaybackPlan plan, {
     required int startMs,
@@ -243,6 +250,9 @@ class NativeRepository extends AppRepository {
   final NativeRequestDispatcher _dispatcher;
   final bool background;
   bool _nativeCachedSearch = false;
+  bool _nativeOfflineDanmaku = false;
+  @override
+  bool get supportsOfflineDanmaku => _nativeOfflineDanmaku;
   LocalStore? _access;
   LocalStore? get access => _access;
   set access(LocalStore? value) {
@@ -340,6 +350,29 @@ class NativeRepository extends AppRepository {
   Future<void> cancelDanmaku() => _cancelReads('danmaku');
 
   @override
+  Future<void> cancelDownloadDanmaku({bool automatic = false}) =>
+      _cancelReads(automatic ? 'offline-cache-auto' : 'offline-cache-manual');
+
+  @override
+  Future<DownloadJob> cacheDownloadDanmaku(
+    DownloadJob job,
+    int durationMs, {
+    bool automatic = false,
+  }) async {
+    if (!supportsOfflineDanmaku) throw AppFailure('当前核心不支持离线弹幕');
+    _authorize(job.drama.source, download: true);
+    return DownloadJob.fromJson(
+      await _read(automatic ? 'offline-cache-auto' : 'offline-cache-manual', {
+        'action': 'cacheDownloadDanmaku',
+        'force': !automatic,
+        'jobId': job.id,
+        'durationMs': durationMs,
+        'downloadIdentity': {'created': job.created, 'revision': job.revision},
+      }),
+    );
+  }
+
+  @override
   Future<void> cancelPreload() => _cancelReads('preload');
 
   @override
@@ -366,7 +399,10 @@ class NativeRepository extends AppRepository {
     required int durationMs,
   }) async {
     _authorize('hongguo');
-    if (plan.local || plan.session.isEmpty || plan.danmakuId.isEmpty) {
+    if (plan.local) _downloadPermission();
+    if ((plan.local && !plan.danmakuLocal) ||
+        plan.session.isEmpty ||
+        plan.danmakuId.isEmpty) {
       throw AppFailure('本集暂不支持弹幕');
     }
     return DanmakuPage.fromJson(
@@ -687,7 +723,8 @@ class NativeRepository extends AppRepository {
       if (action == 'recommendations' ||
           action == 'cachedRecommendations' ||
           action == 'suggestions' ||
-          action == 'danmaku') {
+          action == 'danmaku' ||
+          action == 'cacheDownloadDanmaku') {
         _authorize('hongguo');
       }
       if ({'catalog', 'cached', 'categories'}.contains(action)) {
@@ -717,6 +754,7 @@ class NativeRepository extends AppRepository {
             'controlDownloadBatch',
             'beginConversion',
             'beginNormalization',
+            'cacheDownloadDanmaku',
             'storage',
             'downloadDirectory',
             'moveDownloads',
@@ -746,6 +784,8 @@ class NativeRepository extends AppRepository {
             Duration(
               seconds: action == 'moveDownloads'
                   ? 620
+                  : action == 'cacheDownloadDanmaku'
+                  ? 190
                   : action == 'danmaku'
                   ? 15
                   : action == 'preload'
@@ -762,6 +802,7 @@ class NativeRepository extends AppRepository {
         'finishConversion',
         'beginNormalization',
         'finishNormalization',
+        'cacheDownloadDanmaku',
         'moveDownloads',
       }.contains(action)) {
         downloadChanges.value++;
@@ -811,6 +852,7 @@ class NativeRepository extends AppRepository {
             'metadata',
             'seasons',
             'danmaku',
+            'cacheDownloadDanmaku',
             'preload',
           }.contains(input['action'])) {
         unawaited(
@@ -843,6 +885,8 @@ class NativeRepository extends AppRepository {
     _nativeCachedSearch = (build['capabilities'] as List? ?? const []).contains(
       'cachedSearch',
     );
+    _nativeOfflineDanmaku = (build['capabilities'] as List? ?? const [])
+        .contains('offlineDanmaku');
   }
 
   @override
@@ -1421,6 +1465,7 @@ class NativeRepository extends AppRepository {
       'index': episode.number,
       // 只有真正的播放入口参与播放序号；导出/合并只是读取本地文件。
       if (playback) 'sequence': ++_playbackSequence,
+      if (playback && supportsOfflineDanmaku) 'offlineDanmaku': true,
     });
     if ((result['url'] as String? ?? '').isEmpty) return null;
     return PlaybackPlan.fromJson(result);

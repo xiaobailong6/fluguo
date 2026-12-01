@@ -214,6 +214,9 @@ func (engine *nativeEngine) moveDownloads(ctx context.Context, parent string) er
 		manager.mu.Unlock()
 	}()
 	manager.mu.Lock()
+	for _, cancel := range manager.danmakuActive {
+		cancel()
+	}
 	for id, job := range manager.jobs {
 		if job.State == "queued" || job.State == "downloading" {
 			job.State = "paused"

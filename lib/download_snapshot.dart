@@ -12,6 +12,9 @@ bool sameDownloadStructure(DownloadJob a, DownloadJob b) =>
         a.actualQuality == b.actualQuality &&
         a.error == b.error &&
         a.archived == b.archived &&
+        a.danmakuCached == b.danmakuCached &&
+        a.danmakuCount == b.danmakuCount &&
+        a.danmakuDuration == b.danmakuDuration &&
         (!a.completed ||
             (a.bytes == b.bytes &&
                 a.total == b.total &&

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../app_motion.dart';
 import '../app_scope.dart';
+import '../app_spring.dart';
 
 /// 借鉴上游 ToggleIconSwitcher 的轻缩放反馈，但只保留当前图标。
 /// 按钮、焦点和语义立即反映最新状态，快速切换不会积累退出图标。
@@ -24,7 +25,8 @@ class StateIcon extends StatefulWidget {
 
 class _StateIconState extends State<StateIcon>
     with SingleTickerProviderStateMixin {
-  late final _controller = AnimationController(vsync: this, value: 1);
+  late final _spring = AppSpring(vsync: this, value: 1);
+  Duration _duration = AppMotion.state;
 
   bool get _still =>
       AppMotion.reduced(context) || !TickerMode.valuesOf(context).enabled;
@@ -33,8 +35,12 @@ class _StateIconState extends State<StateIcon>
   void didChangeDependencies() {
     super.didChangeDependencies();
     context.dependOnInheritedWidgetOfExactType<AppScope>();
-    _controller.duration = AppMotion.of(context, AppMotion.press);
-    if (_still) _controller.value = 1;
+    final duration = AppMotion.of(context, AppMotion.state);
+    if (duration != _duration && _spring.isAnimating) {
+      _spring.animateTo(1, duration: duration, bounce: .24);
+    }
+    _duration = duration;
+    _spring.enabled = !_still;
   }
 
   @override
@@ -42,22 +48,24 @@ class _StateIconState extends State<StateIcon>
     super.didUpdateWidget(oldWidget);
     if (oldWidget.icon != widget.icon) {
       if (_still) {
-        _controller.value = 1;
+        _spring.jumpTo(1);
       } else {
-        _controller.forward(from: 0);
+        // 静止时给新图标一次轻压；快速再切换沿用当前运动，不重置位置或速度。
+        if (!_spring.isAnimating) _spring.jumpTo(.86);
+        _spring.animateTo(1, duration: _duration, bounce: .24);
       }
     }
   }
 
   @override
   void dispose() {
-    _controller.dispose();
+    _spring.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
-    animation: _controller,
+    animation: _spring,
     child: Icon(
       widget.icon,
       size: widget.size,
@@ -65,12 +73,14 @@ class _StateIconState extends State<StateIcon>
       semanticLabel: widget.semanticLabel,
     ),
     builder: (context, child) {
-      final value = _still
-          ? 1.0
-          : AppMotion.navigationCurve.transform(_controller.value);
+      final value = _still ? 1.0 : _spring.value.clamp(.8, 1.035);
       return Opacity(
-        opacity: .6 + .4 * value,
-        child: Transform.scale(scale: .82 + .18 * value, child: child),
+        opacity: (.6 + .4 * value).clamp(0.0, 1.0),
+        child: Transform.scale(
+          scale: value,
+          transformHitTests: false,
+          child: child,
+        ),
       );
     },
   );

@@ -208,6 +208,9 @@ func (manager *nativeDownloads) controlBatch(ctx context.Context, ids []string, 
 		}
 	}
 	for _, id := range cancelIDs {
+		if cancel := manager.danmakuActive[id]; cancel != nil {
+			cancel()
+		}
 		if cancel := manager.active[id]; cancel != nil {
 			cancel()
 		}

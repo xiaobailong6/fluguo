@@ -1,7 +1,11 @@
+import 'package:flutter/gestures.dart' show kPrimaryButton;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../app_motion.dart';
+import '../../app_scope.dart';
+import '../../app_spring.dart';
+import '../paint_scale.dart';
 
 /// 仅提供反馈，不注册点击/拖动识别器，保留子按钮的手势、焦点和语义。
 class GlassFeedback extends StatefulWidget {
@@ -21,38 +25,103 @@ class GlassFeedback extends StatefulWidget {
   State<GlassFeedback> createState() => _GlassFeedbackState();
 }
 
-class _GlassFeedbackState extends State<GlassFeedback> {
+class _GlassFeedbackState extends State<GlassFeedback>
+    with TickerProviderStateMixin, WidgetsBindingObserver {
+  late final _press = AppSpring(vsync: this, value: 0);
+  late final _look = AppSpring(vsync: this, value: 0);
+  late final _motion = Listenable.merge([_press, _look]);
   bool _hovered = false;
   bool _pressed = false;
+  bool _active = true;
+  bool _still = false;
+  Duration _pressDuration = AppMotion.press;
+  Duration _releaseDuration = AppMotion.state;
   int? _pointer;
   Offset? _origin;
+
+  @override
+  void initState() {
+    super.initState();
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    _active = lifecycle == null || lifecycle == AppLifecycleState.resumed;
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    context.dependOnInheritedWidgetOfExactType<AppScope>();
+    _still =
+        AppMotion.reduced(context) || !TickerMode.valuesOf(context).enabled;
+    _pressDuration = AppMotion.of(context, AppMotion.press);
+    _releaseDuration = AppMotion.of(context, AppMotion.state);
+    if (!TickerMode.valuesOf(context).enabled) _clear();
+    _sync();
+  }
+
+  void _clear() {
+    _pressed = _hovered = false;
+    _pointer = null;
+    _origin = null;
+  }
+
+  void _sync() {
+    final enabled = widget.enabled && _active;
+    final animated = enabled && !_still;
+    _press.enabled = animated;
+    _look.enabled = animated;
+    final pressed = enabled && _pressed;
+    if (!animated || !widget.scaleOnPress) {
+      _press.jumpTo(0);
+    } else {
+      _press.animateTo(
+        pressed ? 1 : 0,
+        duration: pressed ? _pressDuration : _releaseDuration,
+        bounce: pressed ? 0 : .22,
+      );
+    }
+    _look.animateTo(
+      pressed
+          ? 1
+          : enabled && _hovered
+          ? .5
+          : 0,
+      duration: pressed ? _pressDuration : _releaseDuration,
+      bounce: 0,
+    );
+  }
 
   void _release() {
     _pointer = null;
     _origin = null;
-    if (_pressed) setState(() => _pressed = false);
+    _pressed = false;
+    _sync();
   }
 
   @override
   void didUpdateWidget(GlassFeedback oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!widget.enabled) {
-      _pressed = false;
-      _hovered = false;
-      _pointer = null;
-      _origin = null;
-    }
+    if (!widget.enabled) _clear();
+    _sync();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _active = state == AppLifecycleState.resumed;
+    if (!_active) _clear();
+    _sync();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _press.dispose();
+    _look.dispose();
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final reduced = AppMotion.reduced(context);
-    final pressed = widget.enabled && _pressed;
-    final target = pressed
-        ? 1.0
-        : widget.enabled && _hovered
-        ? .5
-        : 0.0;
     return Focus(
       canRequestFocus: false,
       skipTraversal: true,
@@ -66,25 +135,37 @@ class _GlassFeedbackState extends State<GlassFeedback> {
               LogicalKeyboardKey.space,
               LogicalKeyboardKey.select,
             ].contains(event.logicalKey)) {
-          if (event is KeyDownEvent) setState(() => _pressed = true);
+          if (event is KeyDownEvent) {
+            _pressed = true;
+            _sync();
+          }
           if (event is KeyUpEvent) _release();
         }
         return KeyEventResult.ignored;
       },
       child: MouseRegion(
         onEnter: (_) {
-          if (widget.enabled) setState(() => _hovered = true);
+          if (widget.enabled) {
+            _hovered = true;
+            _sync();
+          }
         },
         onExit: (_) {
-          if (_hovered) setState(() => _hovered = false);
+          _hovered = false;
           _release();
         },
         child: Listener(
           onPointerDown: (event) {
-            if (!widget.enabled || _pointer != null) return;
+            if (!widget.enabled ||
+                !_active ||
+                _pointer != null ||
+                event.buttons & kPrimaryButton == 0) {
+              return;
+            }
             _pointer = event.pointer;
             _origin = event.position;
-            setState(() => _pressed = true);
+            _pressed = true;
+            _sync();
           },
           onPointerMove: (event) {
             // 进入滚动后立即取消压感，不能让一整段滑动一直保持按下。
@@ -100,54 +181,49 @@ class _GlassFeedbackState extends State<GlassFeedback> {
           onPointerCancel: (event) {
             if (event.pointer == _pointer) _release();
           },
-          child: TweenAnimationBuilder<double>(
-            tween: Tween(end: target),
-            duration: AppMotion.duration(
-              context,
-              pressed ? AppMotion.press : AppMotion.state,
-            ),
-            curve: AppMotion.curve,
-            builder: (context, value, child) => AnimatedScale(
-              scale: reduced || !widget.scaleOnPress || !pressed ? 1 : .96,
-              duration: AppMotion.duration(
-                context,
-                pressed ? AppMotion.press : AppMotion.state,
-              ),
-              curve: AppMotion.curve,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(widget.radius),
-                  boxShadow: [
-                    if (value > 0)
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: .10 * value),
-                        blurRadius: 6,
-                        offset: Offset(0, 2 - value),
-                      ),
-                  ],
-                ),
-                child: Stack(
-                  fit: StackFit.passthrough,
-                  children: [
-                    child!,
-                    Positioned.fill(
-                      child: IgnorePointer(
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(widget.radius),
-                            border: Border.all(
-                              color: Colors.white.withValues(
-                                alpha: .22 * value,
+          child: AnimatedBuilder(
+            animation: _motion,
+            builder: (context, child) {
+              final value = _look.value.clamp(0.0, 1.0);
+              return PaintScale(
+                scale: (1 - .04 * _press.value).clamp(.95, 1.008),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(widget.radius),
+                    boxShadow: [
+                      if (value > 0)
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: .10 * value),
+                          blurRadius: 6,
+                          offset: Offset(0, 2 - value),
+                        ),
+                    ],
+                  ),
+                  child: Stack(
+                    fit: StackFit.passthrough,
+                    children: [
+                      child!,
+                      Positioned.fill(
+                        child: IgnorePointer(
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(
+                                widget.radius,
+                              ),
+                              border: Border.all(
+                                color: Colors.white.withValues(
+                                  alpha: .22 * value,
+                                ),
                               ),
                             ),
                           ),
                         ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-            ),
+              );
+            },
             child: RepaintBoundary(child: widget.child),
           ),
         ),

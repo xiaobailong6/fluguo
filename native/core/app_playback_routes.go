@@ -10,14 +10,16 @@ import (
 )
 
 type nativePlaybackChoice struct {
-	source        string
-	danmakuSeries string
-	danmakuVideo  string
-	media         []providerMedia
-	index         int
-	qualities     []int
-	streamSession string
-	created       time.Time
+	source         string
+	danmakuSeries  string
+	danmakuVideo   string
+	offlineJob     string
+	offlineCreated int64
+	media          []providerMedia
+	index          int
+	qualities      []int
+	streamSession  string
+	created        time.Time
 }
 
 func nativePlaybackChoices(media providerMedia, quality int) nativePlaybackChoice {
@@ -103,6 +105,16 @@ func (engine *nativeEngine) nativeOpenPlayback(ctx context.Context, choice nativ
 		plan.URL, choice.streamSession = stream.nativeOpenOwned(media, true, choice.source)
 	}
 	choice.created = time.Now()
+	engine.rememberPlayback(plan.Session, choice)
+	// 登记期间也可能发生重建；返回前与预加载共用同一身份/存活校验。
+	if err := engine.nativeValidatePlayback(ctx, plan.Session); err != nil {
+		engine.nativeReleasePlayback(plan.Session)
+		return nativePlan{}, err
+	}
+	return plan, nil
+}
+
+func (engine *nativeEngine) rememberPlayback(session string, choice nativePlaybackChoice) {
 	engine.mu.Lock()
 	if engine.playbacks == nil {
 		engine.playbacks = map[string]nativePlaybackChoice{}
@@ -124,7 +136,7 @@ func (engine *nativeEngine) nativeOpenPlayback(ctx context.Context, choice nativ
 		expired = append(expired, engine.playbacks[oldest].streamSession)
 		delete(engine.playbacks, oldest)
 	}
-	engine.playbacks[plan.Session] = choice
+	engine.playbacks[session] = choice
 	stream := engine.stream
 	engine.mu.Unlock()
 	if stream != nil {
@@ -132,12 +144,6 @@ func (engine *nativeEngine) nativeOpenPlayback(ctx context.Context, choice nativ
 			stream.nativeRelease(token)
 		}
 	}
-	// 登记期间也可能发生重建；返回前与预加载共用同一身份/存活校验。
-	if err := engine.nativeValidatePlayback(ctx, plan.Session); err != nil {
-		engine.nativeReleasePlayback(plan.Session)
-		return nativePlan{}, err
-	}
-	return plan, nil
 }
 
 // 校验只拒绝过期计划，不重建监听；调用者仅释放自己的播放会话后交给上层重试。
@@ -151,6 +157,9 @@ func (engine *nativeEngine) nativeValidatePlayback(ctx context.Context, token st
 	engine.mu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if exists && choice.offlineJob != "" {
+		return nil
 	}
 	if !exists || stream == nil || choice.streamSession == "" {
 		return errNativePlaybackListener

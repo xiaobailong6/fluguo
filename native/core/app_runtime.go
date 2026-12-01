@@ -120,6 +120,7 @@ type nativeInput struct {
 	Settings         nativeResourceSettings  `json:"settings"`
 	JobIDs           []string                `json:"jobIds"`
 	PlaybackSession  string                  `json:"playbackSession"`
+	OfflineDanmaku   bool                    `json:"offlineDanmaku"`
 	StartMS          int64                   `json:"startMs"`
 	DurationMS       int64                   `json:"durationMs"`
 	Board            string                  `json:"board"`
@@ -164,6 +165,7 @@ type nativePlan struct {
 	ExpiresAt       int64             `json:"expiresAt,omitempty"`
 	PrefetchedBytes int64             `json:"prefetchedBytes,omitempty"`
 	DanmakuID       string            `json:"danmakuId,omitempty"`
+	DanmakuLocal    bool              `json:"danmakuLocal,omitempty"`
 	Local           bool              `json:"local"`
 	URL             string            `json:"url"`
 	Headers         map[string]string `json:"headers"`
@@ -374,6 +376,8 @@ func nativeDispatch(input nativeInput) (any, error) {
 	duration := 60 * time.Second
 	if input.Action == "moveDownloads" {
 		duration = 10 * time.Minute
+	} else if input.Action == "cacheDownloadDanmaku" {
+		duration = 3 * time.Minute
 	} else if input.Action == "danmaku" {
 		duration = 10 * time.Second
 	} else if input.Action == "preload" {
@@ -381,7 +385,7 @@ func nativeDispatch(input nativeInput) (any, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), duration)
 	defer cancel()
-	if input.Action == "danmaku" || input.Action == "preload" || input.Session != "" && (input.Action == "catalog" || input.Action == "categories" || input.Action == "suggestions" || input.Action == "recommendations" || input.Action == "rankings" || input.Action == "metadata" || input.Action == "seasons") {
+	if input.Action == "cacheDownloadDanmaku" || input.Action == "danmaku" || input.Action == "preload" || input.Session != "" && (input.Action == "catalog" || input.Action == "categories" || input.Action == "suggestions" || input.Action == "recommendations" || input.Action == "rankings" || input.Action == "metadata" || input.Action == "seasons") {
 		work, finish, err := engine.beginRead(ctx, input)
 		if err != nil {
 			return nil, err
@@ -392,7 +396,7 @@ func nativeDispatch(input nativeInput) (any, error) {
 	// 无站源参数的辅助操作也显式归属；播放/下载稍后以持久身份重新绑定。
 	source := firstNonEmpty(sourceFromDramaID(input.Drama.ID), input.Drama.Source, input.Source)
 	switch input.Action {
-	case "hongguoDevices", "recommendations", "suggestions", "danmaku":
+	case "hongguoDevices", "recommendations", "suggestions", "danmaku", "cacheDownloadDanmaku":
 		source = sourceHongguo
 	case "soraniAccount":
 		source = sourceSorani
@@ -414,6 +418,8 @@ func nativeDispatch(input nativeInput) (any, error) {
 		return engine.nativePreload(ctx, input)
 	case "danmaku":
 		return engine.nativeDanmaku(ctx, input)
+	case "cacheDownloadDanmaku":
+		return engine.downloads.cacheDanmaku(ctx, input)
 	case "cancelRead":
 		engine.cancelRead(input)
 		return true, nil
@@ -478,6 +484,9 @@ func nativeDispatch(input nativeInput) (any, error) {
 		return engine.downloads.finishNormalization(input.JobID, input.DownloadIdentity, input.Command)
 	case "localPlayback":
 		plan, _, err := engine.downloads.localPlan(input.Drama.ID, input.Index)
+		if err == nil && input.OfflineDanmaku {
+			return engine.attachLocalDanmaku(plan, input.Drama.ID, input.Index)
+		}
 		return plan, err
 	case "catalog":
 		return engine.nativeCatalog(ctx, input)
@@ -931,6 +940,9 @@ func (engine *nativeEngine) nativeResolve(ctx context.Context, input nativeInput
 	}
 	if !input.Force && engine.downloads != nil {
 		if plan, found, err := engine.downloads.localPlan(input.Drama.ID, input.Index); found || err != nil {
+			if err == nil {
+				return engine.attachLocalDanmaku(plan, input.Drama.ID, input.Index)
+			}
 			return plan, err
 		}
 	}

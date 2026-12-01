@@ -306,7 +306,10 @@ class DownloadMerge extends ChangeNotifier {
         (group) => _probes[group.first]!.audio.isNotEmpty,
       );
       final majority = withAudio.firstOrNull ?? groupsBySize.first;
-      _reference = _probes[majority.first]!;
+      _reference = mergeNormalizationTarget(
+        _probes[majority.first]!,
+        _probes.values,
+      );
       for (var index = 0; index < _files.length; index++) {
         if (_signature(_probes[index]!) != _signature(_reference!)) {
           _different.add(index);

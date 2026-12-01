@@ -11,6 +11,8 @@ import '../../app_device.dart';
 import '../../core_bridge.dart';
 import '../../download_collections.dart';
 import '../../download_export.dart';
+import '../../download_danmaku.dart';
+import '../../media_pipeline.dart';
 import '../../download_merge.dart';
 import '../../merge_queue.dart';
 import '../../download_overview.dart';
@@ -35,11 +37,14 @@ class DownloadedDramaPage extends StatefulWidget {
     required this.downloads,
     required this.drama,
     required this.merges,
+    this.danmakuExecutor,
   });
   final LocalStore store;
   final DownloadOverview downloads;
   final Drama drama;
   final MergeQueue merges;
+  @visibleForTesting
+  final MediaExecutor? danmakuExecutor;
 
   @override
   State<DownloadedDramaPage> createState() => _DownloadedDramaPageState();
@@ -50,6 +55,10 @@ class _DownloadedDramaPageState extends State<DownloadedDramaPage> {
   Set<String>? _selection;
   bool _busy = false;
   bool _playing = false;
+  bool _cachingDanmaku = false, _cancelDanmaku = false;
+  String _danmakuStatus = '';
+  AppRepository? _repository;
+  late final _danmakuExecutor = widget.danmakuExecutor ?? FFmpegExecutor();
   final _projection = DownloadedDramaProjection();
 
   /// 合并监听只建一次，父级换 store/downloads 时在 didUpdateWidget 重建。
@@ -62,6 +71,7 @@ class _DownloadedDramaPageState extends State<DownloadedDramaPage> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _repository = AppScope.of(context).repository;
     _updater ??= DownloadCollectionUpdater(
       AppScope.of(context).repository,
       widget.store,
@@ -70,6 +80,8 @@ class _DownloadedDramaPageState extends State<DownloadedDramaPage> {
 
   @override
   void dispose() {
+    widget.store.removeListener(_checkDanmakuAccess);
+    _stopDanmaku();
     _updater?.dispose();
     super.dispose();
   }
@@ -77,6 +89,10 @@ class _DownloadedDramaPageState extends State<DownloadedDramaPage> {
   @override
   void didUpdateWidget(DownloadedDramaPage oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.store, widget.store)) {
+      oldWidget.store.removeListener(_checkDanmakuAccess);
+      _stopDanmaku();
+    }
     if (identical(oldWidget.store, widget.store) &&
         identical(oldWidget.downloads, widget.downloads)) {
       return;
@@ -87,6 +103,92 @@ class _DownloadedDramaPageState extends State<DownloadedDramaPage> {
       ?_updater,
     ]);
     if (!identical(oldWidget.store, widget.store)) _selection = null;
+  }
+
+  int? _danmakuEpoch;
+  void _checkDanmakuAccess() {
+    if (_cachingDanmaku &&
+        (widget.store.profileEpoch != _danmakuEpoch ||
+            !widget.store.canDownload ||
+            !widget.store.allowsSource(widget.drama.source))) {
+      _stopDanmaku();
+    }
+  }
+
+  void _stopDanmaku() {
+    if (!_cachingDanmaku || _cancelDanmaku) return;
+    _cancelDanmaku = true;
+    unawaited(_repository!.cancelDownloadDanmaku());
+    unawaited(_danmakuExecutor.cancel());
+  }
+
+  Future<void> _cacheDanmaku(
+    DownloadedDrama item,
+    Set<String>? selection,
+  ) async {
+    if (_busy) return;
+    final jobs = item.episodes
+        .where((job) => selection == null || selection.contains(job.id))
+        .toList();
+    if (jobs.isEmpty) return;
+    final store = widget.store;
+    _danmakuEpoch = widget.store.profileEpoch;
+    widget.store.addListener(_checkDanmakuAccess);
+    setState(() {
+      _busy = _cachingDanmaku = true;
+      _cancelDanmaku = false;
+    });
+    var done = 0, failed = 0;
+    String? lastError;
+    try {
+      for (final job in jobs) {
+        if (_cancelDanmaku || !mounted) break;
+        setState(
+          () => _danmakuStatus =
+              '正在缓存第 ${job.episode.number} 集 · ${done + failed}/${jobs.length}',
+        );
+        void check() {
+          _checkDanmakuAccess();
+          final latest = widget.downloads.jobById(job.id);
+          if (!mounted ||
+              _cancelDanmaku ||
+              latest == null ||
+              !latest.completed ||
+              !latest.sameFileVersion(job)) {
+            throw AppFailure('弹幕缓存已取消或分集已变化');
+          }
+        }
+
+        try {
+          await cacheOfflineDanmaku(
+            _repository!,
+            job,
+            executor: _danmakuExecutor,
+            checkCurrent: check,
+          );
+          done++;
+        } catch (error) {
+          if (_cancelDanmaku) break;
+          failed++;
+          lastError = '$error';
+        }
+      }
+    } finally {
+      store.removeListener(_checkDanmakuAccess);
+      if (mounted) {
+        await widget.downloads.refresh();
+        if (mounted) {
+          showMessage(
+            context,
+            '${_cancelDanmaku ? '已停止，' : ''}已缓存 $done 集${failed > 0 ? '，$failed 集失败：$lastError' : ''}',
+          );
+          setState(() {
+            _busy = _cachingDanmaku = false;
+            _danmakuStatus = '';
+          });
+        }
+      }
+    }
   }
 
   Future<void> _fill(Drama drama) async {
@@ -591,6 +693,34 @@ class _DownloadedDramaPageState extends State<DownloadedDramaPage> {
     final colors = Theme.of(context).colorScheme;
     final updater = _updater!;
     final header = <Widget>[
+      if (item != null &&
+          item.drama.source == 'hongguo' &&
+          _repository!.supportsOfflineDanmaku)
+        Padding(
+          padding: EdgeInsets.fromLTRB(lead ?? inset, 4, inset, 8),
+          child: Wrap(
+            spacing: 12,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                _cachingDanmaku
+                    ? _danmakuStatus
+                    : '离线弹幕 · ${item.episodes.where((job) => job.danmakuCached).length}/${item.episodes.length} 集 · ${item.episodes.fold<int>(0, (sum, job) => sum + job.danmakuCount)} 条',
+              ),
+              if (_cachingDanmaku)
+                _textButton('停止缓存', _stopDanmaku)
+              else
+                TextButton.icon(
+                  onPressed: _busy || selection?.isEmpty == true
+                      ? null
+                      : () => _cacheDanmaku(item, selection),
+                  icon: const Icon(Icons.subtitles_outlined, size: 18),
+                  label: Text(selection == null ? '更新弹幕' : '更新所选弹幕'),
+                ),
+            ],
+          ),
+        ),
       if (item != null)
         Padding(
           padding: EdgeInsets.fromLTRB(lead ?? inset, 4, inset, 8),
@@ -785,9 +915,20 @@ class _EpisodeListState extends State<_EpisodeList>
     if (selection == null || index == null) return;
     _dragAdds = !selection.contains(_episodes[index].id);
     _dragAnchor = index;
-    _dragBase = selection;
+    _dragBase = Set.of(selection);
     _dragPoint = point;
     if (widget.touch) _mark(index);
+  }
+
+  void _longPressStart(Offset point) {
+    final index = _hit(point, exact: true);
+    if (index == null) return;
+    final selection = widget.selection ?? const <String>{};
+    _dragAdds = !selection.contains(_episodes[index].id);
+    _dragAnchor = index;
+    _dragBase = Set.of(selection);
+    _dragPoint = point;
+    _mark(index);
   }
 
   void _dragMove(Offset point) {
@@ -918,7 +1059,7 @@ class _EpisodeListState extends State<_EpisodeList>
                   onTap: selecting
                       ? () => _toggle(index)
                       : () => widget.onPlay(index),
-                  onLongPress: selecting
+                  onLongPress: widget.touch || selecting
                       ? null
                       : () => widget.onSelect({job.id}),
                 );
@@ -938,6 +1079,10 @@ class _EpisodeListState extends State<_EpisodeList>
               : null,
           onHorizontalDragEnd: selecting ? (_) => _dragEnd() : null,
           onHorizontalDragCancel: selecting ? _dragEnd : null,
+          onLongPressStart: (details) => _longPressStart(details.localPosition),
+          onLongPressMoveUpdate: (details) => _dragMove(details.localPosition),
+          onLongPressEnd: (_) => _pointerUp(),
+          onLongPressCancel: _dragEnd,
           child: list,
         );
       }

@@ -595,6 +595,16 @@ class PlaybackSession extends ChangeNotifier {
   bool get _backgroundPlayback =>
       MediaControls.supported && store.playbackPreferences.backgroundPlayback;
 
+  bool get backgroundPlayback => _backgroundPlayback;
+
+  Future<void> setBackgroundPlayback(bool value) async {
+    if (!_usable || !MediaControls.supported) return;
+    await _savePreferences(_preferences.copyWith(backgroundPlayback: value));
+    if (_closed) return;
+    setForeground(_visible);
+    _notify();
+  }
+
   void _syncMedia() {
     final controls = MediaControls.instance;
     if (!_usable ||

@@ -90,6 +90,9 @@ func (manager *nativeDownloads) removeNormalizationFiles(record nativeDownloadRe
 }
 
 func (manager *nativeDownloads) removeNormalizedDownloadFiles(record nativeDownloadRecord) error {
+	if err := os.Remove(manager.danmakuFile(record.nativeDownloadJob)); err != nil && !os.IsNotExist(err) {
+		return err
+	}
 	if err := manager.removeNormalizationFiles(record); err != nil {
 		return err
 	}

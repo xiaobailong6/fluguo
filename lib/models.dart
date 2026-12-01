@@ -377,6 +377,7 @@ class PlaybackPlan {
     this.qualities = const [],
     this.session = '',
     this.danmakuId = '',
+    this.danmakuLocal = false,
     this.prefetchedBytes = 0,
     this.expiresAt = 0,
     this.routeIndex = 0,
@@ -390,6 +391,7 @@ class PlaybackPlan {
   final List<int> qualities;
   final String session;
   final String danmakuId;
+  final bool danmakuLocal;
   final int prefetchedBytes;
   final int expiresAt;
   final int routeIndex;
@@ -408,6 +410,7 @@ class PlaybackPlan {
       ..sort((a, b) => b.compareTo(a)),
     session: json['session'] as String? ?? '',
     danmakuId: json['danmakuId'] as String? ?? '',
+    danmakuLocal: json['danmakuLocal'] == true,
     prefetchedBytes: intValue(json['prefetchedBytes']),
     expiresAt: intValue(json['expiresAt']),
     routeIndex: intValue(json['routeIndex']),
@@ -463,10 +466,16 @@ class DownloadJob {
     this.created = 0,
     this.revision = 0,
     this.archived = false,
+    this.danmakuCached = false,
+    this.danmakuCount = 0,
+    this.danmakuDuration = 0,
   });
   final int created;
   final int revision;
   final bool archived;
+  final bool danmakuCached;
+  final int danmakuCount;
+  final int danmakuDuration;
   final String id;
   final Drama drama;
   final Episode episode;
@@ -513,6 +522,9 @@ class DownloadJob {
     created: intValue(value['created']),
     revision: intValue(value['revision']),
     archived: value['archived'] == true,
+    danmakuCached: value['danmakuCached'] == true,
+    danmakuCount: intValue(value['danmakuCount']),
+    danmakuDuration: intValue(value['danmakuDuration']),
   );
 }
 

@@ -102,6 +102,31 @@ class _ConversionRepository extends _Repository {
   }
 }
 
+class _DanmakuRepository extends _Repository {
+  final cacheCalls = <String>[];
+  final pending = Completer<DownloadJob>();
+  int cancellations = 0;
+  @override
+  bool get supportsOfflineDanmaku => true;
+  @override
+  Future<DownloadJob> cacheDownloadDanmaku(
+    DownloadJob job,
+    int durationMs, {
+    bool automatic = false,
+  }) {
+    cacheCalls.add(job.id);
+    expect(automatic, isFalse);
+    expect(durationMs, 12000);
+    return pending.future;
+  }
+
+  @override
+  Future<void> cancelDownloadDanmaku({bool automatic = false}) async {
+    cancellations++;
+    if (!pending.isCompleted) pending.completeError(AppFailure('已取消'));
+  }
+}
+
 class _ProgressExecutor extends _Executor {
   void Function(double)? progress;
   final done = Completer<void>();
@@ -174,6 +199,13 @@ void main() {
 
   Finder poster(String id) => find.byWidgetPredicate(
     (widget) => widget is ProgressPoster && widget.drama.id == id,
+  );
+
+  // 假仓库没有海报，卡片中心会出现独立的“重试海报”按钮。
+  // 打开/选择卡片应点标题，避免把卡片业务回归变成图片重试测试。
+  Finder posterTitle(WidgetTester tester, String id) => find.descendant(
+    of: poster(id),
+    matching: find.text(tester.widget<ProgressPoster>(poster(id)).drama.title),
   );
 
   // 第一帧挂载路由并启动 ticker；运行中的不定进度条不能用 pumpAndSettle。
@@ -257,6 +289,7 @@ void main() {
                 merges: merges,
               )
             : DownloadedDramaPage(
+                danmakuExecutor: media,
                 store: store,
                 downloads: overview,
                 drama: detail,
@@ -308,7 +341,7 @@ void main() {
     await fixture.overview.refresh();
     await tester.pump();
     expect(counts, isEmpty);
-    await tester.tap(poster(first.id));
+    await tester.tap(posterTitle(tester, first.id));
     await tester.pumpAndSettle();
     counts.clear();
     repository.jobs = [
@@ -424,9 +457,9 @@ void main() {
     expect(find.text('已选择 1 集'), findsOneWidget);
     await tester.tap(find.text('已下载 1'));
     await tester.pumpAndSettle();
-    await tester.longPress(poster(first.id));
+    await tester.longPress(posterTitle(tester, first.id));
     await tester.pumpAndSettle();
-    await tester.tap(poster(first.id));
+    await tester.tap(posterTitle(tester, first.id));
     await tester.pumpAndSettle();
     expect(find.text('已选择 1 部'), findsOneWidget);
     await tester.tap(find.text('下载中 1'));
@@ -435,9 +468,9 @@ void main() {
     await tester.tap(find.text('已下载 1'));
     await tester.pumpAndSettle();
     expect(find.text('已选择 1 部'), findsNothing);
-    await tester.longPress(poster(first.id));
+    await tester.longPress(posterTitle(tester, first.id));
     await tester.pumpAndSettle();
-    await tester.tap(poster(first.id));
+    await tester.tap(posterTitle(tester, first.id));
     await tester.pumpAndSettle();
     expect(find.text('已选择 1 部'), findsOneWidget);
     await fixture.overview.store.setSourceEnabled(first.source, false);
@@ -485,7 +518,7 @@ void main() {
       tester.getCenter(find.text('合并中')).dy,
       greaterThan(tester.getBottomLeft(source).dy),
     );
-    await tester.tap(poster(first.id));
+    await tester.tap(posterTitle(tester, first.id));
     await pumpTransition(tester);
     expect(executor.cancels, 0);
     expect(task.state, MergeState.running);
@@ -525,6 +558,60 @@ void main() {
       fixture.dispose();
     });
   }
+
+  testWidgets('同一次长按连续跨行拖选、反向收缩和取消不播放', (tester) async {
+    final repository = _Repository()
+      ..jobs = [for (var i = 1; i <= 30; i++) downloadJob(first, i)];
+    final fixture = await mount(tester, repository, detail: first);
+    final firstCard = find.byKey(ValueKey('${first.id}:1'));
+    final fifthCard = find.byKey(ValueKey('${first.id}:5'));
+    final gesture = await tester.startGesture(tester.getCenter(firstCard));
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(find.text('已选择 1 集'), findsOneWidget);
+    await gesture.moveTo(tester.getCenter(fifthCard));
+    await tester.pump();
+    expect(find.text('已选择 5 集'), findsOneWidget);
+    await gesture.moveTo(tester.getCenter(firstCard));
+    await tester.pump();
+    expect(find.text('已选择 1 集'), findsOneWidget);
+    await gesture.cancel();
+    await tester.pumpAndSettle();
+    expect(find.byType(DownloadedDramaPage), findsOneWidget);
+    expect(find.text('已选择 1 集'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    fixture.dispose();
+  });
+
+  testWidgets('弹幕更新遵循所选分集、可停止且320宽大字不溢出', (tester) async {
+    final repository = _DanmakuRepository()
+      ..jobs = [downloadJob(first, 1), downloadJob(first, 2)];
+    final fixture = await mount(
+      tester,
+      repository,
+      detail: first,
+      size: const Size(320, 844),
+      textScale: 2,
+    );
+    expect(find.text('离线弹幕 · 0/2 集 · 0 条'), findsOneWidget);
+    await tester.tap(find.byTooltip('编辑'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(ValueKey('${first.id}:2')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('更新所选弹幕'));
+    await tester.pump();
+    expect(repository.cacheCalls, ['${first.id}:2']);
+    expect(find.text('停止缓存'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.text('停止缓存'));
+    await tester.pumpAndSettle();
+    expect(repository.cancellations, 1);
+    expect(fixture.overview.jobs.every((job) => job.completed), isTrue);
+    expect(find.text('更新所选弹幕'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+    fixture.dispose();
+  });
 
   for (final scale in [2.0, 3.0]) {
     testWidgets('已下载分集 320 宽、$scale倍字体及编辑态不溢出', (tester) async {
@@ -716,7 +803,7 @@ void main() {
         ),
         findsNothing,
       );
-      await tester.longPress(poster(first.id));
+      await tester.longPress(posterTitle(tester, first.id));
       await tester.pumpAndSettle();
       expect(find.text('全选'), findsOneWidget);
       expect(find.text('取消全选'), findsNothing);
@@ -744,8 +831,8 @@ void main() {
             .every((item) => item.selected == false),
         isTrue,
       );
-      await tester.tap(poster(first.id));
-      await tester.tap(poster(partial.id));
+      await tester.tap(posterTitle(tester, first.id));
+      await tester.tap(posterTitle(tester, partial.id));
       await tester.pumpAndSettle();
       await tester.tap(find.text('删除 2 部'));
       await tester.pumpAndSettle();
@@ -865,7 +952,7 @@ void main() {
     );
     expect(find.textContaining(cause), findsNothing);
     expect(find.byTooltip('成品菜单'), findsNothing);
-    await tester.tap(poster(first.id));
+    await tester.tap(posterTitle(tester, first.id));
     await tester.pumpAndSettle();
     expect(find.text(message), findsOneWidget);
     expect(find.widgetWithText(FilledButton, '重新合并'), findsOneWidget);
@@ -925,7 +1012,7 @@ void main() {
       await tester.pumpAndSettle();
       fixture.merges.add(repository.jobs!);
       await tester.pump();
-      await tester.tap(poster(first.id));
+      await tester.tap(posterTitle(tester, first.id));
       await pumpTransition(tester);
       final sheet = find.byType(BottomSheet);
       final bars = find.descendant(
@@ -1006,7 +1093,7 @@ void main() {
     await tester.pumpAndSettle();
     fixture.merges.add(repository.jobs!);
     await tester.pump();
-    await tester.tap(poster(first.id));
+    await tester.tap(posterTitle(tester, first.id));
     await pumpTransition(tester);
     await tester.tap(find.widgetWithText(OutlinedButton, '取消合并'));
     await pumpTransition(tester);
@@ -1043,7 +1130,7 @@ void main() {
     await closeTaskSheet(tester);
     expect(poster(first.id), findsOneWidget);
     expect(tester.widget<ProgressPoster>(poster(first.id)).status, '已取消');
-    await tester.tap(poster(first.id));
+    await tester.tap(posterTitle(tester, first.id));
     await pumpTransition(tester);
     expect(find.widgetWithText(FilledButton, '重新合并'), findsOneWidget);
     expect(find.byType(ExpansionTile), findsNothing);
@@ -1063,9 +1150,9 @@ void main() {
     await tester.pumpAndSettle();
     fixture.merges.add(repository.jobs!);
     await tester.pump();
-    await tester.longPress(poster(first.id));
+    await tester.longPress(posterTitle(tester, first.id));
     await tester.pump(const Duration(milliseconds: 400));
-    await tester.tap(poster(first.id));
+    await tester.tap(posterTitle(tester, first.id));
     await tester.pump();
     await tester.tap(find.text('删除 1 部'));
     await tester.pump(const Duration(milliseconds: 400));
@@ -1080,12 +1167,12 @@ void main() {
     // TabBarView在目标页落定后交付点击；分页位移由downloads_pager_test单独验证。
     // 此处继续验证任务原生退出前的删除保护与新页选择，不提前点屏外海报。
     await tester.pumpAndSettle();
-    final incoming = poster(first.id).hitTestable();
+    final incoming = posterTitle(tester, first.id).hitTestable();
     expect(incoming, findsOneWidget);
     await tester.longPress(incoming);
     await pumpTransition(tester);
     expect(find.text('已选择 0 部'), findsOneWidget);
-    await tester.tap(poster(first.id));
+    await tester.tap(posterTitle(tester, first.id));
     await tester.pump();
     await tester.tap(find.text('删除 1 部'));
     await tester.pump(const Duration(milliseconds: 400));
@@ -1121,7 +1208,7 @@ void main() {
     expect(find.text('已合并'), findsNWidgets(2));
     expect(find.textContaining('第 1-2 集'), findsOneWidget);
     expect(find.textContaining('第 1、3 集'), findsOneWidget);
-    await tester.longPress(poster(first.id));
+    await tester.longPress(posterTitle(tester, first.id));
     await tester.pumpAndSettle();
     expect(find.text('全选'), findsOneWidget);
     await tester.tap(find.text('全选'));

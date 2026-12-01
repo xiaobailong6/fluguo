@@ -98,6 +98,25 @@ DanmakuController _open(
 }
 
 void main() {
+  test('明确带离线缓存标记的本地计划可以按窗口读取弹幕', () async {
+    final repository = _DanmakuRepository();
+    final controller = _open(repository)
+      ..setPlan(
+        const PlaybackPlan(
+          url: '/offline.mp4',
+          local: true,
+          danmakuLocal: true,
+          session: 'offline',
+          danmakuId: 'cached',
+        ),
+      );
+    _update(controller);
+    await _flush();
+    expect(controller.supported, isTrue);
+    expect(repository.calls, isNotEmpty);
+    expect(repository.calls.every((call) => call.plan.danmakuLocal), isTrue);
+    expect(controller.status, contains('离线弹幕'));
+  });
   test('pages keep zero timestamps and text and reject unverified items', () {
     final json = <String, dynamic>{
       'episodeId': '1001',

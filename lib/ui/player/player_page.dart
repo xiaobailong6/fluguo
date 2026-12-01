@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../../local_store.dart';
 import '../../models.dart';
+import '../../picture_in_picture.dart';
 import '../../playback_session.dart';
 import '../app_scope.dart';
 import '../downloads/download_actions.dart';
@@ -17,6 +18,7 @@ import 'playback_handle.dart';
 import 'player_surface.dart';
 import 'window_fullscreen.dart';
 import 'player_season_choice.dart';
+import 'player_keyboard.dart';
 
 const _panelWidth = 360.0;
 
@@ -48,6 +50,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
   late bool _wide = !_touch && widget.store.playerWide;
   bool _windowFullscreen = false;
   bool _seekHeld = false;
+  int? _seekEpisode;
   bool _selecting = false;
   late String _seasonId = _drama.id;
 
@@ -66,6 +69,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _cancelSeekBoost();
     WidgetsBinding.instance.removeObserver(this);
     _playback.removeListener(_lockChanged);
     _hintTimer?.cancel();
@@ -83,13 +87,17 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
       _seasonId = _drama.id;
       _selected.clear();
       _selecting = false;
-      _seekHeld = false;
+      _cancelSeekBoost();
     }
-    if (_playback.locked) _seekHeld = false;
+    if (_playback.locked ||
+        _seekEpisode != null && _seekEpisode != _playback.index) {
+      _cancelSeekBoost();
+    }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) _cancelSeekBoost();
     _playback.setForeground(playerVisible(state));
   }
 
@@ -187,9 +195,16 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     _say('第 ${_episodes[target].number} 集');
   }
 
-  KeyEventResult _key(FocusNode _, KeyEvent event) {
+  void _cancelSeekBoost() {
+    if (!_seekHeld) return;
+    _seekHeld = false;
+    _seekEpisode = null;
+    _playback.endBoost();
+  }
+
+  KeyEventResult _key(KeyEvent event) {
     if (_playback.locked) {
-      _seekHeld = false;
+      _cancelSeekBoost();
       return KeyEventResult.handled;
     }
     final key = event.logicalKey;
@@ -198,7 +213,11 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     if (key == LogicalKeyboardKey.arrowRight && event is KeyUpEvent) {
       if (!_seekHeld) return KeyEventResult.ignored;
       _seekHeld = false;
-      if (!_playback.endBoost()) _seek(5);
+      final sameEpisode = _seekEpisode == _playback.index;
+      _seekEpisode = null;
+      if (!_playback.endBoost() && sameEpisode && !_playback.boostLocked) {
+        _seek(5);
+      }
       return KeyEventResult.handled;
     }
     final keyboard = HardwareKeyboard.instance;
@@ -216,15 +235,16 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
       if (down) unawaited(_toggleFullscreen());
       return KeyEventResult.handled;
     }
-    if (!_focus.hasPrimaryFocus) return KeyEventResult.ignored;
     switch (key) {
       case LogicalKeyboardKey.enter || LogicalKeyboardKey.numpadEnter:
+        if (!_focus.hasPrimaryFocus) return KeyEventResult.ignored;
         if (down) unawaited(_toggleFullscreen());
       case LogicalKeyboardKey.space || LogicalKeyboardKey.mediaPlayPause:
         if (down) _playback.togglePlayback();
       case LogicalKeyboardKey.arrowRight:
         if (down) {
           _seekHeld = true;
+          _seekEpisode = _playback.index;
           _playback.beginBoost();
         }
       case LogicalKeyboardKey.arrowLeft:
@@ -286,43 +306,55 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _back();
       },
-      child: KeyboardControls(
-        child: Focus(
-          focusNode: _focus,
-          autofocus: true,
-          onKeyEvent: _key,
-          child: Scaffold(
-            backgroundColor: _filled ? Colors.black : theme.colorScheme.surface,
-            body: _filled
-                ? SafeArea(child: surface)
-                : SafeArea(
-                    child: ListenableBuilder(
-                      listenable: _playback,
-                      builder: (context, _) => Column(
-                        children: [
-                          _header(),
-                          Expanded(
-                            child: Padding(
-                              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                              child: Row(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  Expanded(child: surface),
-                                  if (panel) ...[
-                                    const SizedBox(width: 16),
-                                    SizedBox(
-                                      width: _panelWidth,
-                                      child: _panel(),
-                                    ),
+      child: PlayerKeyboard(
+        enabled: () => !PictureInPicture.instance.shown,
+        onKey: _key,
+        onCancel: _cancelSeekBoost,
+        child: KeyboardControls(
+          child: Focus(
+            focusNode: _focus,
+            autofocus: true,
+            child: Scaffold(
+              backgroundColor: _filled
+                  ? Colors.black
+                  : theme.colorScheme.surface,
+              body: _filled
+                  ? SafeArea(child: surface)
+                  : SafeArea(
+                      child: ListenableBuilder(
+                        listenable: _playback,
+                        builder: (context, _) => Column(
+                          children: [
+                            _header(),
+                            Expanded(
+                              child: Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  16,
+                                  0,
+                                  16,
+                                  16,
+                                ),
+                                child: Row(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    Expanded(child: surface),
+                                    if (panel) ...[
+                                      const SizedBox(width: 16),
+                                      SizedBox(
+                                        width: _panelWidth,
+                                        child: _panel(),
+                                      ),
+                                    ],
                                   ],
-                                ],
+                                ),
                               ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
-                  ),
+            ),
           ),
         ),
       ),

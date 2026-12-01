@@ -11,6 +11,7 @@ import 'download_overview.dart';
 import 'media_pipeline.dart';
 import 'models.dart';
 import 'download_ui_signals.dart';
+import 'download_danmaku.dart';
 
 class DownloadConverter extends ChangeNotifier {
   DownloadConverter(
@@ -20,6 +21,7 @@ class DownloadConverter extends ChangeNotifier {
     this.inUse,
   }) : executor = executor ?? FFmpegExecutor() {
     autoExporter = DownloadAutoExporter(repository, downloads, inUse: inUse);
+    danmakuCache = DownloadDanmakuCache(repository, downloads);
     autoExporter.addListener(_exportChanged);
     downloads.addListener(_sync);
     if (Platform.isIOS) {
@@ -33,6 +35,7 @@ class DownloadConverter extends ChangeNotifier {
   final MediaExecutor executor;
   final bool Function(String id)? inUse;
   late final DownloadAutoExporter autoExporter;
+  late final DownloadDanmakuCache danmakuCache;
   final ui = DownloadUiSignals();
   final _display = <String, (double?, String?)>{};
 
@@ -291,6 +294,7 @@ class DownloadConverter extends ChangeNotifier {
     _disposed = true;
     autoExporter.removeListener(_exportChanged);
     autoExporter.dispose();
+    danmakuCache.dispose();
     downloads.removeListener(_sync);
     _lifecycle?.dispose();
     _cancel();

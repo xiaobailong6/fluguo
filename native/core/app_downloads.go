@@ -23,21 +23,24 @@ type nativeDownloadEpisode struct {
 }
 
 type nativeDownloadJob struct {
-	ID            string      `json:"id"`
-	Drama         nativeDrama `json:"drama"`
-	Chapter       Chapter     `json:"chapter"`
-	Index         int         `json:"index"`
-	Quality       int         `json:"quality"`
-	ActualQuality int         `json:"actualQuality"`
-	State         string      `json:"state"`
-	Archived      bool        `json:"archived,omitempty"`
-	Folder        string      `json:"folder,omitempty"`
-	Bytes         int64       `json:"bytes"`
-	Total         int64       `json:"total"`
-	Progress      float64     `json:"progress"`
-	Error         string      `json:"error,omitempty"`
-	Created       int64       `json:"created"`
-	Revision      int64       `json:"revision,omitempty"`
+	ID              string      `json:"id"`
+	Drama           nativeDrama `json:"drama"`
+	Chapter         Chapter     `json:"chapter"`
+	Index           int         `json:"index"`
+	Quality         int         `json:"quality"`
+	ActualQuality   int         `json:"actualQuality"`
+	State           string      `json:"state"`
+	Archived        bool        `json:"archived,omitempty"`
+	Folder          string      `json:"folder,omitempty"`
+	Bytes           int64       `json:"bytes"`
+	Total           int64       `json:"total"`
+	Progress        float64     `json:"progress"`
+	Error           string      `json:"error,omitempty"`
+	Created         int64       `json:"created"`
+	Revision        int64       `json:"revision,omitempty"`
+	DanmakuCached   bool        `json:"danmakuCached,omitempty"`
+	DanmakuCount    int         `json:"danmakuCount,omitempty"`
+	DanmakuDuration int64       `json:"danmakuDuration,omitempty"`
 }
 
 type nativeDownloadRecord struct {
@@ -61,22 +64,23 @@ type nativeDownloadResult struct {
 }
 
 type nativeDownloads struct {
-	mu          sync.Mutex
-	root        string
-	engine      *nativeEngine
-	jobs        map[string]*nativeDownloadRecord
-	active      map[string]context.CancelFunc
-	converting  map[string]bool
-	closed      bool
-	moving      bool
-	loadErr     error
-	workers     sync.WaitGroup
-	lastSaved   time.Time
-	concurrency int
-	bySource    bool
-	resolve     func(context.Context, nativeDownloadJob) (providerMedia, error)
-	renameFile  func(string, string) error // nil 使用 os.Rename；实例级故障注入避免并行测试互相影响。
-	writeIndex  func(string, []byte) error // nil 使用 nativeDownloadWrite；实例级注入统计索引提交并模拟失败。
+	mu            sync.Mutex
+	root          string
+	engine        *nativeEngine
+	jobs          map[string]*nativeDownloadRecord
+	active        map[string]context.CancelFunc
+	danmakuActive map[string]context.CancelFunc
+	converting    map[string]bool
+	closed        bool
+	moving        bool
+	loadErr       error
+	workers       sync.WaitGroup
+	lastSaved     time.Time
+	concurrency   int
+	bySource      bool
+	resolve       func(context.Context, nativeDownloadJob) (providerMedia, error)
+	renameFile    func(string, string) error // nil 使用 os.Rename；实例级故障注入避免并行测试互相影响。
+	writeIndex    func(string, []byte) error // nil 使用 nativeDownloadWrite；实例级注入统计索引提交并模拟失败。
 	// 普通进度只有一个后台写入者和一个合并标记；事务以代次废弃旧暂存索引。
 	lastAttempt         time.Time
 	indexEpoch          uint64
@@ -501,6 +505,9 @@ func (manager *nativeDownloads) controlExpected(id, action string, expected *nat
 		return err
 	}
 	for _, key := range cancelIDs {
+		if cancel := manager.danmakuActive[key]; cancel != nil {
+			cancel()
+		}
 		if cancel := manager.active[key]; cancel != nil {
 			cancel()
 		}
@@ -692,6 +699,9 @@ func (manager *nativeDownloads) localPlan(drama string, index int) (nativePlan, 
 func (manager *nativeDownloads) close() {
 	manager.mu.Lock()
 	manager.closed = true
+	for _, cancel := range manager.danmakuActive {
+		cancel()
+	}
 	for id, cancel := range manager.active {
 		if job := manager.jobs[id]; job != nil && job.State == "downloading" {
 			job.State = "paused"

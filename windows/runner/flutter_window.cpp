@@ -392,7 +392,11 @@ bool FlutterWindow::EnterMiniWindow(double aspect,
     return false;
   }
   mini_ = true;
-  if (!SetWindowPos(window, HWND_TOPMOST, target.left, target.top,
+  const auto top_arg = args.find(flutter::EncodableValue("alwaysOnTop"));
+  const bool* top_value = top_arg == args.end() ? nullptr
+      : std::get_if<bool>(&top_arg->second);
+  const bool on_top = top_value == nullptr || *top_value;
+  if (!SetWindowPos(window, on_top ? HWND_TOPMOST : HWND_NOTOPMOST, target.left, target.top,
                      target.right - target.left, target.bottom - target.top,
                      SWP_FRAMECHANGED)) {
     mini_ = false;
@@ -422,6 +426,7 @@ flutter::EncodableValue FlutterWindow::ExitMiniWindow(bool* restored) {
     *restored = false;
     return flutter::EncodableValue();
   }
+  const bool mini_on_top = (GetWindowLongPtr(window, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
   mini_ = false;
   const bool window_restored =
       SetWindowStyle(window, style_before_mini_) &&
@@ -434,7 +439,7 @@ flutter::EncodableValue FlutterWindow::ExitMiniWindow(bool* restored) {
     edge_snap_.SetMiniActive(true);
     const bool style_restored = SetWindowStyle(window, style_before_mini_ & ~WS_CAPTION);
     const bool frame_restored = SetWindowPos(
-        window, HWND_TOPMOST, frame.left, frame.top, frame.right - frame.left,
+        window, mini_on_top ? HWND_TOPMOST : HWND_NOTOPMOST, frame.left, frame.top, frame.right - frame.left,
         frame.bottom - frame.top, SWP_NOACTIVATE | SWP_FRAMECHANGED) != FALSE;
     if (!style_restored || !frame_restored) {
       OutputDebugString(L"Fullscreen: mini window rollback failed\n");

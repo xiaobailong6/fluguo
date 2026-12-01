@@ -120,6 +120,63 @@ String mergeAudioFormat(MediaProbe probe) => probe.audio.isEmpty
 String mergeMediaFormat(MediaProbe probe) =>
     '${mergeVideoFormat(probe)}|${mergeAudioFormat(probe)}';
 
+/// 多数音轨不能由当前 AAC 编码器可靠生成时，使用独立的 LC 音频目标。
+/// 视频沿用原参考集；全组相同则无需有损转码，未知 profile 仍拒绝猜测。
+MediaProbe mergeNormalizationTarget(
+  MediaProbe reference,
+  Iterable<MediaProbe> inputs,
+) {
+  final audio = reference.audio;
+  if (audio['codec_name'] != 'aac' ||
+      !const {
+        'Main',
+        'SSR',
+        'LTP',
+        'HE-AAC',
+        'HE-AACv2',
+        'LD',
+        'ELD',
+      }.contains(normalizationProfile(audio)) ||
+      inputs.every(
+        (probe) => mergeAudioFormat(probe) == mergeAudioFormat(reference),
+      )) {
+    return reference;
+  }
+  final candidates = inputs
+      .where(
+        (probe) =>
+            probe.audio['codec_name'] == 'aac' &&
+            normalizationProfile(probe.audio) == 'LC',
+      )
+      .toList();
+  final groups = <String, List<MediaProbe>>{};
+  for (final probe in candidates) {
+    (groups[mergeAudioFormat(probe)] ??= []).add(probe);
+  }
+  final ordered = groups.values.toList()
+    ..sort((a, b) => b.length.compareTo(a.length));
+  final target = Map<String, dynamic>.of(
+    ordered.isEmpty ? audio : ordered.first.first.audio,
+  );
+  final sampleRate = int.tryParse('${target['sample_rate']}') ?? 48000;
+  final channels = int.tryParse('${target['channels']}') ?? 2;
+  if (sampleRate <= 0 || channels <= 0) {
+    throw AppFailure('目标音频采样率或声道数无效，原文件已保留');
+  }
+  target.addAll({
+    'codec_type': 'audio',
+    'codec_name': 'aac',
+    'profile': 'LC',
+    'sample_rate': '$sampleRate',
+    'channels': channels,
+    'time_base': '1/$sampleRate',
+  });
+  return MediaProbe({
+    ...reference.raw,
+    'streams': [reference.video, target],
+  });
+}
+
 /// 优先使用有效平均帧率；不把异常的时间戳公倍数当成真实输出帧率。
 String? normalizationFrameRate(MediaProbe reference) {
   for (final key in ['avg_frame_rate', 'r_frame_rate']) {

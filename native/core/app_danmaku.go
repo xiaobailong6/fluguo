@@ -19,7 +19,13 @@ func (engine *nativeEngine) nativeDanmaku(ctx context.Context, input nativeInput
 	if choice.danmakuSeries == "" || choice.danmakuVideo == "" {
 		return hongguoDanmakuPage{}, errors.New("本集暂不支持弹幕")
 	}
-	page, err := engine.downloader.hongguoDanmaku(ctx, choice.danmakuSeries, choice.danmakuVideo, input.StartMS, input.DurationMS)
+	var page hongguoDanmakuPage
+	var err error
+	if choice.offlineJob != "" {
+		page, err = engine.downloads.localDanmaku(ctx, choice, input.StartMS, input.DurationMS)
+	} else {
+		page, err = engine.downloader.hongguoDanmaku(ctx, choice.danmakuSeries, choice.danmakuVideo, input.StartMS, input.DurationMS)
+	}
 	if err != nil {
 		return hongguoDanmakuPage{}, err
 	}

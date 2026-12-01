@@ -93,6 +93,8 @@ class GlassPopupTransition extends StatelessWidget {
   /// 和背后正在滚动的内容互相闪烁。锚点方向由调用方换算成 [offset]。
   final Offset offset;
 
+  static const _positionCurve = _PopupSettleCurve();
+
   @override
   Widget build(BuildContext context) {
     if (AppMotion.reduced(context)) return child;
@@ -100,21 +102,38 @@ class GlassPopupTransition extends StatelessWidget {
       animation: animation,
       child: child,
       builder: (context, child) {
-        // 正反向用同一映射，途中关闭/重开不会因换曲线产生跳帧。
-        // 淡入淡出叠加一段小位移：纯淡入容易显得"啪"地出现，
-        // 位移给面板一个 settle 的方向感；不做缩放，缩放会让玻璃
-        // 模糊层在过渡中重采样，出现与底栏等背景内容的闪烁。
-        final value = AppMotion.curve.transform(animation.value);
+        // 透明度保留原节奏；位移单独柔和收尾，不缩放玻璃或改变锚点布局。
+        // 正反向共用映射，中断时位置连续。仍由路由唯一计时，退出后
+        // 不留下独立弹簧，也不为等待动画而推迟返回结果。
+        final opacity = AppMotion.curve.transform(animation.value);
+        final position = _positionCurve.transform(animation.value);
         return Opacity(
-          opacity: value.clamp(0.0, 1.0),
+          opacity: opacity.clamp(0.0, 1.0),
           child: Transform.translate(
-            offset: offset * (1 - value),
+            offset: offset * (1 - position),
             child: child,
           ),
         );
       },
     );
   }
+}
+
+/// 单位时间内的临界阻尼位移，无过冲；沿用 AppSpring 的 Hermite 残差修正，
+/// 在 t=1 精确归位且斜率为零。只映射路由进度，不创建 controller/ticker。
+class _PopupSettleCurve extends Curve {
+  const _PopupSettleCurve();
+
+  static const _rate = 8.0;
+  static final _tail = math.exp(-_rate);
+  static final _positionResidual = (1 + _rate) * _tail;
+  static final _endVelocity = _rate * _rate * _tail;
+
+  @override
+  double transformInternal(double t) =>
+      1 -
+      (1 + _rate * t) * math.exp(-_rate * t) +
+      t * t * (_positionResidual * (3 - 2 * t) + _endVelocity * (1 - t));
 }
 
 /// 锚点和布局都使用目标 Overlay 坐标，底部空间不足时向上展开。

@@ -1,5 +1,26 @@
 # Third-party notices
 
+## Prism UI interaction springs
+
+`lib/ui/app_spring.dart` adapts the continuous ticker and velocity-preserving
+retargeting approach from `_Spring` in chen08209/prism_ui
+`lib/navigation_dock.dart`, reviewed from the local source declaring version
+0.1.3: https://github.com/chen08209/prism_ui
+
+The reference repository declares GPL-3.0 and the reference file has no separate
+per-file author notice. The local adaptation adds a finite-duration residual
+correction, lifecycle handling and existing application motion policies.
+Only the existing press feedback, navigation indicator and state icons use it;
+Prism's widget library, shaders, theme and input recognizers are not bundled.
+The GPL-3.0 license text is retained in the project's `LICENSE`.
+
+`lib/ui/widgets/glass/glass_popup_transition.dart` also borrows the idea of a
+finite-duration damped arrival from Prism's `lib/dialog.dart` and `lib/motion.dart`.
+Its local displacement curve uses the critically damped step response with the
+same endpoint correction approach as `AppSpring`, driven by the existing route
+animation. It does not copy Prism's dialog scaling, route controller or glass
+rendering implementation.
+
 ## Douyin request signature
 
 `lib/live_douyin_sign.dart` is adapted from the Pure Live reference source at

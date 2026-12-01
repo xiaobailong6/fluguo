@@ -30,6 +30,25 @@ class ProtocolWorker implements NativeRequestWorker {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('离线弹幕为可选能力，旧核心仍可正常启动', () async {
+    for (final enabled in [false, true]) {
+      final worker = ProtocolWorker({
+        'ok': true,
+        'data': {
+          ...buildInfo(),
+          'capabilities': [
+            ...nativeRequiredCapabilities,
+            if (enabled) 'offlineDanmaku',
+          ],
+        },
+      });
+      final repository = NativeRepository(
+        dispatcher: NativeRequestDispatcher(() async => worker),
+      );
+      await repository.checkProtocol();
+      expect(repository.supportsOfflineDanmaku, enabled);
+    }
+  });
   final incompatible = throwsA(
     isA<AppFailure>().having(
       (failure) => failure.code,

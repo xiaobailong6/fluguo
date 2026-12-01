@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../../playback_preferences.dart';
+import '../../media_controls.dart';
 import '../../playback_session.dart';
 import '../app_motion.dart';
 import '../widgets/glass/glass_popup_transition.dart';
@@ -271,6 +272,17 @@ class PlaybackSettings extends StatelessWidget {
                       : '仅对本次播放有效，退出播放页后取消',
                   style: label,
                 ),
+                if (MediaControls.supported) ...[
+                  const SizedBox(height: 12),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('后台播放'),
+                    subtitle: const Text('离开应用或锁屏后继续播放'),
+                    value: session.backgroundPlayback,
+                    onChanged: (value) =>
+                        _change(() => session.setBackgroundPlayback(value)),
+                  ),
+                ],
               ],
             ),
           ),

@@ -84,6 +84,27 @@ void main() {
     expect(saved.autoPictureInPicture, isTrue);
   });
 
+  test('播放中关闭后台播放会保存并立即暂停隐藏会话', () async {
+    final store = await openStore();
+    final player = FakePlayer();
+    final session = PlaybackSession(
+      repository: _CommentRepository(),
+      store: store,
+      detail: dramaDetail(drama('background-setting')),
+      player: player,
+      index: 0,
+    );
+    addTearDown(session.dispose);
+    await pumpEventQueue();
+    await session.setBackgroundPlayback(true);
+    session.setForeground(false);
+    expect(session.backgroundPlayback, isTrue);
+    expect(session.paused, isFalse);
+    await session.setBackgroundPlayback(false);
+    expect(store.playbackPreferences.backgroundPlayback, isFalse);
+    expect(session.paused, isTrue);
+  });
+
   test('切集后台保持 active；系统暂停立即撤回意图，加载结束不再起播', () async {
     final store = await openStore();
     final repository = _Repository();

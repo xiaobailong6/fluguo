@@ -765,7 +765,7 @@ void main() {
     expect(preserved, containsAllInOrder(['-fps_mode', 'passthrough']));
   });
 
-  test('不支持的HE-AAC目标在开始转换前失败，不能先转视频再报错', () async {
+  test('HE-AAC占多数时回退LC且只转换音频', () async {
     final executor = _Executor()
       ..audioOverrides['/videos/1.mp4'] = {'profile': 'HE-AAC'}
       ..audioOverrides['/videos/2.mp4'] = {'profile': 'HE-AAC'};
@@ -773,18 +773,49 @@ void main() {
     final merge = DownloadMerge(repository, executor: executor);
     addTearDown(merge.dispose);
     await merge.prepare([for (var i = 1; i <= 3; i++) downloadJob(show, i)]);
-    await expectLater(
-      merge.normalize(),
-      throwsA(
-        isA<AppFailure>().having(
-          (error) => error.toString(),
-          'reason',
-          contains('HE-AAC'),
-        ),
-      ),
+    await merge.normalize();
+    expect(repository.begun, [jobId(1), jobId(2)]);
+    expect(executor.runs, hasLength(2));
+    for (final args in executor.runs) {
+      expect(args, containsAllInOrder(['-c:v', 'copy']));
+      expect(args, containsAllInOrder(['-c:a', 'aac']));
+    }
+    expect(
+      normalizationProfile((await executor.probe('/videos/1.mp4')).audio),
+      'LC',
     );
-    expect(repository.begun, isEmpty);
+  });
+
+  test('全组HE-AAC相同时不额外转码', () async {
+    final executor = _Executor();
+    for (var i = 1; i <= 3; i++) {
+      executor.audioOverrides['/videos/$i.mp4'] = {'profile': 'HE-AAC'};
+    }
+    final repository = _LocalRepository(executor);
+    final merge = DownloadMerge(repository, executor: executor);
+    addTearDown(merge.dispose);
+    await merge.prepare([for (var i = 1; i <= 3; i++) downloadJob(show, i)]);
+    await merge.normalize();
     expect(executor.runs, isEmpty);
+  });
+
+  test('没有现成LC时构建LC目标并为无声集补音轨', () async {
+    final executor = _Executor()
+      ..audioOverrides['/videos/1.mp4'] = {'profile': 4}
+      ..audioOverrides['/videos/2.mp4'] = {'profile': 'HE-AACv2'}
+      ..silent.add('/videos/3.mp4');
+    final repository = _LocalRepository(executor);
+    final merge = DownloadMerge(repository, executor: executor);
+    addTearDown(merge.dispose);
+    await merge.prepare([for (var i = 1; i <= 3; i++) downloadJob(show, i)]);
+    await merge.normalize();
+    expect(executor.runs, hasLength(3));
+    for (var i = 1; i <= 3; i++) {
+      final probe = await executor.probe('/videos/$i.mp4');
+      expect(normalizationProfile(probe.audio), 'LC');
+      expect(probe.video['width'], 1920);
+    }
+    expect(executor.runs.last.join(' '), contains('anullsrc'));
   });
 
   test('未知AAC目标配置预检失败且包含集号和输入目标', () async {
