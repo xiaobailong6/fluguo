@@ -87,6 +87,14 @@ class PlaybackHandle {
       videoConfiguration: configuration,
       prepareVideo: (player) => preparePlaybackVideo(_videos[player]!),
       videoOutputIdentity: _outputIdentity,
+      diagnosticSurface: (player) {
+        final output = _videos[player]?.notifier.value;
+        if (output == null) return null;
+        return (
+          generation: output.surfaceGeneration(),
+          hasTexture: (output.id.value ?? -1) >= 0,
+        );
+      },
       finishVideoHandoff: () => SchedulerBinding.instance.endOfFrame,
       resetVideo: (player, position) =>
           resetPlaybackVideo(_videos[player]!, position, warmOutput: false),

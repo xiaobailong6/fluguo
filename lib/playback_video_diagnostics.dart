@@ -5,6 +5,17 @@ import 'package:media_kit/media_kit.dart';
 import 'diary_service.dart';
 
 typedef VideoPropertyReader = Future<String> Function(String name);
+typedef PlaybackSurfaceSample = ({int generation, bool hasTexture});
+
+class _FirstFrameWindow {
+  _FirstFrameWindow(this.start, this.position, this.surface, this.pts);
+
+  final Duration start;
+  final Duration position;
+  final PlaybackSurfaceSample? surface;
+  final Future<double?> pts;
+  bool finishing = false;
+}
 
 /// 只观察当前播放器，不修改视频实例、解码偏好或显示比例。
 class PlaybackVideoDiagnostics {
@@ -15,6 +26,104 @@ class PlaybackVideoDiagnostics {
   int _sample = 0;
   bool _disposed = false;
   String? _last;
+  _FirstFrameWindow? _firstFrame;
+  bool _firstFrameReported = false;
+
+  /// 由现有健康检查定时器驱动。两个 video-pts 样本描述视频时钟，
+  /// Surface 代次和纹理只描述输出生命周期，均不能证明屏幕上已呈现一帧。
+  Future<void> checkFirstFrame(
+    Player player, {
+    required int episode,
+    required Duration elapsed,
+    required bool Function() allowed,
+    required PlaybackSurfaceSample? Function(Player)? surface,
+  }) async {
+    if (_disposed || _firstFrameReported) return;
+    final native = player.platform;
+    bool eligible() {
+      final state = player.state;
+      return DiaryService.traceEnabled &&
+          allowed() &&
+          state.playing &&
+          !state.completed &&
+          !state.buffering &&
+          state.track.video.id != 'no' &&
+          state.tracks.video.any(
+            (track) =>
+                (state.track.video.id == 'auto' ||
+                    state.track.video.id == track.id) &&
+                track.id != 'auto' &&
+                track.id != 'no' &&
+                track.image != true &&
+                track.albumart != true,
+          );
+    }
+
+    if (native is! NativePlayer || !eligible()) {
+      interruptFirstFrame();
+      return;
+    }
+    final position = player.state.position;
+    final window = _firstFrame;
+    if (window == null || position < window.position) {
+      _firstFrame = _FirstFrameWindow(
+        elapsed,
+        position,
+        surface?.call(player),
+        _videoPts(native),
+      );
+      return;
+    }
+    if (window.finishing ||
+        position == window.position ||
+        elapsed - window.start < const Duration(seconds: 4)) {
+      return;
+    }
+    window.finishing = true;
+    final output = surface?.call(player);
+    final params = player.state.videoParams;
+    final current = await _videoPts(native);
+    final first = await window.pts;
+    if (!identical(window, _firstFrame)) return;
+    if (!eligible()) {
+      interruptFirstFrame();
+      return;
+    }
+    _firstFrameReported = true;
+    _firstFrame = null;
+    final progress = switch ((first, current)) {
+      (null, _) || (_, null) => 'unknown',
+      (final a?, final b?) when b > a => 'advancing',
+      (final a?, final b?) when b < a => 'backward',
+      _ => 'unchanged',
+    };
+    final size = (params.w ?? 0) > 0 && (params.h ?? 0) > 0
+        ? '${params.w}x${params.h}'
+        : 'unknown';
+    DiaryService.trace(
+      () =>
+          '[FirstFrame] episode=$episode videoTrack=present '
+          'positionMs=${window.position.inMilliseconds}->${position.inMilliseconds} '
+          'size=$size videoPts=$progress '
+          'surfaceGeneration=${window.surface?.generation ?? 'unknown'}->${output?.generation ?? 'unknown'} '
+          'hasTexture=${output?.hasTexture ?? 'unknown'}',
+    );
+  }
+
+  static Future<double?> _videoPts(NativePlayer native) async {
+    try {
+      final raw = await native
+          .getProperty('video-pts')
+          .timeout(const Duration(milliseconds: 500));
+      final value = double.tryParse(raw);
+      return value != null && value.isFinite ? value : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 暂停、跳转或进入后台时废弃正在收集的样本。同次打开保留已记录标记。
+  void interruptFirstFrame() => _firstFrame = null;
 
   void bind(Player player, {bool Function()? allowed}) {
     if (_disposed) return;
@@ -77,6 +186,8 @@ class PlaybackVideoDiagnostics {
     unawaited(_subscription?.cancel());
     unawaited(_positionSubscription?.cancel());
     _positionSubscription = null;
+    interruptFirstFrame();
+    _firstFrameReported = false;
     _boundSignature = null;
     final binding = ++_binding;
     _sample++;
@@ -148,6 +259,8 @@ class PlaybackVideoDiagnostics {
 
   /// 同一 Player 换媒体也要使上一媒体尚未返回的属性查询失效。
   void reset() {
+    interruptFirstFrame();
+    _firstFrameReported = false;
     _sample++;
     _boundSignature = null;
     _last = null;
@@ -155,6 +268,7 @@ class PlaybackVideoDiagnostics {
 
   void dispose() {
     _disposed = true;
+    interruptFirstFrame();
     _binding++;
     _sample++;
     unawaited(_subscription?.cancel());

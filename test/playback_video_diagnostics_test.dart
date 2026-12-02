@@ -1,14 +1,19 @@
 import 'dart:async';
 
 import 'package:duanju_app/diary_service.dart';
+import 'package:duanju_app/models.dart';
+import 'package:duanju_app/playback_session.dart';
 import 'package:duanju_app/playback_video_diagnostics.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:media_kit/media_kit.dart';
 
 import 'support/fake_player.dart';
+import 'support/fakes.dart';
 
 class _NativeProperties implements NativePlayer {
   int reads = 0;
+  String value = 'fixture';
   Completer<String>? pending;
   @override
   Future<String> getProperty(
@@ -16,12 +21,14 @@ class _NativeProperties implements NativePlayer {
     bool waitForInitialization = true,
   }) async {
     reads++;
-    return pending?.future ?? 'fixture';
+    return pending?.future ?? value;
   }
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
+
+const _videoTracks = Tracks(video: [VideoTrack('1', null, null)]);
 
 void main() {
   setUp(() async {
@@ -29,6 +36,154 @@ void main() {
     await DiaryService.clear();
   });
   tearDown(() => DiaryService.traceEnabled = false);
+
+  group('Android first frame diagnostics', () {
+    late PlaybackVideoDiagnostics diagnostics;
+    late FakePlayer player;
+    late _NativeProperties native;
+    var generation = 0;
+    setUp(() {
+      generation = 0;
+      native = _NativeProperties()..value = '0';
+      player = FakePlayer()..platform = native;
+      player.state = player.state.copyWith(playing: true, tracks: _videoTracks);
+      diagnostics = PlaybackVideoDiagnostics();
+      addTearDown(diagnostics.dispose);
+    });
+
+    Future<void> tick(int second, {int episode = 1}) =>
+        diagnostics.checkFirstFrame(
+          player,
+          episode: episode,
+          elapsed: Duration(seconds: second),
+          allowed: () => true,
+          surface: (_) => (generation: generation, hasTexture: true),
+        );
+
+    test('only reads for moving video with tracing enabled', () async {
+      await tick(0);
+      DiaryService.traceEnabled = true;
+      for (final tracks in [
+        const Tracks(audio: [AudioTrack('1', null, null)]),
+        const Tracks(video: [VideoTrack('2', null, null, albumart: true)]),
+        const Tracks(video: [VideoTrack('3', null, null, image: true)]),
+      ]) {
+        player.state = player.state.copyWith(tracks: tracks);
+        await tick(1);
+      }
+      player.state = player.state.copyWith(tracks: _videoTracks);
+      await player.pause();
+      await tick(2);
+      await player.play();
+      player.buffer(true);
+      await tick(3);
+      expect(native.reads, 0);
+      player.buffer(false);
+      await tick(4);
+      await tick(8);
+      expect(native.reads, 1);
+      expect(DiaryService.entries, isEmpty);
+      player.progress(const Duration(seconds: 2));
+      generation++;
+      await tick(9);
+      await tick(10);
+      expect(native.reads, 2);
+      expect(
+        DiaryService.entries.single,
+        contains('size=unknown videoPts=unchanged'),
+      );
+      expect(
+        DiaryService.entries.single,
+        contains('surfaceGeneration=0->1 hasTexture=true'),
+      );
+    });
+
+    test(
+      'late samples from an earlier open are discarded on the same player',
+      () async {
+        DiaryService.traceEnabled = true;
+        await tick(1);
+        player.progress(const Duration(seconds: 4));
+        native.pending = Completer<String>();
+        final old = tick(5);
+        diagnostics.reset();
+        native.pending!.complete('old');
+        native.pending = null;
+        player.state = player.state.copyWith(
+          videoParams: const VideoParams(w: 640, h: 360),
+        );
+        await tick(6, episode: 2);
+        await old;
+        expect(DiaryService.entries, isEmpty);
+        native.value = '12.4';
+        player.progress(const Duration(seconds: 9));
+        await tick(10, episode: 2);
+        final log = DiaryService.entries.single;
+        expect(log, contains('episode=2'));
+        expect(log, contains('size=640x360 videoPts=advancing'));
+      },
+    );
+
+    test('invalid or failed PTS leaves other evidence available', () async {
+      DiaryService.traceEnabled = true;
+      native.value = 'NaN';
+      await tick(1);
+      native.pending = Completer<String>();
+      player.progress(const Duration(seconds: 3));
+      final report = tick(5);
+      native.pending!.completeError(StateError('private input'));
+      await report;
+      expect(DiaryService.entries.single, contains('videoPts=unknown'));
+      expect(DiaryService.fullText, isNot(contains('private input')));
+    });
+  });
+
+  testWidgets(
+    'background audio drops the old window and visible playback samples again',
+    (tester) async {
+      final store = await openStore();
+      await store.setPlaybackPreferences(
+        store.playbackPreferences.copyWith(backgroundPlayback: true),
+      );
+      final player = FakePlayer();
+      final session = PlaybackSession(
+        repository: FakeRepository(),
+        store: store,
+        detail: dramaDetail(drama('first-frame')),
+        player: player,
+        index: 0,
+        adoptedPlan: const PlaybackPlan(url: 'memory:video'),
+      );
+      try {
+        await tester.pump();
+        final native = _NativeProperties()..value = '1';
+        player.platform = native;
+        player.state = player.state.copyWith(tracks: _videoTracks);
+        await player.play();
+        DiaryService.traceEnabled = true;
+        await tester.pump(const Duration(seconds: 1));
+        expect(native.reads, 1);
+        session.setForeground(false);
+        player.progress(const Duration(seconds: 8));
+        await tester.pump(const Duration(seconds: 8));
+        expect(player.state.playing, isTrue);
+        expect(native.reads, 1);
+        session.setForeground(true);
+        await tester.pump(const Duration(seconds: 1));
+        player.progress(const Duration(seconds: 12));
+        await tester.pump(const Duration(seconds: 4));
+        final entry = DiaryService.entries.singleWhere(
+          (s) => s.contains('[FirstFrame]'),
+        );
+        expect(entry, contains('positionMs=8000->12000'));
+        expect(native.reads, 3);
+      } finally {
+        session.dispose();
+        await tester.pump();
+      }
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
 
   test(
     'disabled tracing never reads native properties; enabled output deduplicates',

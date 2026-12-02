@@ -59,6 +59,7 @@ class PlaybackSession extends ChangeNotifier {
     this.resetVideo,
     this.finishVideoHandoff,
     this.videoOutputIdentity,
+    this.diagnosticSurface,
     PlaybackVideoConfiguration? videoConfiguration,
   }) : _player = player,
        _engaged = autoplay,
@@ -99,8 +100,31 @@ class PlaybackSession extends ChangeNotifier {
       const Duration(seconds: 5),
       (_) => saveProgress(quiet: true),
     );
-    _healthTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+    _healthTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
       if (_closed || !_acceptErrors || _loading || _error != null) return;
+      if (_videoConfiguration.platform == TargetPlatform.android) {
+        if (DiaryService.traceEnabled && _openedIndex == _index) {
+          unawaited(
+            _videoDiagnostics.checkFirstFrame(
+              _player,
+              episode: episode.number,
+              elapsed: Duration(seconds: timer.tick),
+              allowed: () =>
+                  _usable &&
+                  _visible &&
+                  _playIntent &&
+                  ready &&
+                  !_reopening &&
+                  !_episodeGesture &&
+                  !waitingForNext &&
+                  _openedIndex == _index,
+              surface: diagnosticSurface,
+            ),
+          );
+        } else {
+          _videoDiagnostics.interruptFirstFrame();
+        }
+      }
       if (_health.stalled(
         position: _player.state.position,
         playing: _player.state.playing && _playIntent,
@@ -166,7 +190,10 @@ class PlaybackSession extends ChangeNotifier {
         _sync();
       }),
       stream.playing.listen((playing) {
-        if (!playing) endBoost();
+        if (!playing) {
+          _videoDiagnostics.interruptFirstFrame();
+          endBoost();
+        }
         _sync();
       }),
       stream.buffering.listen((buffering) {
@@ -198,6 +225,7 @@ class PlaybackSession extends ChangeNotifier {
   final Future<void> Function()? finishVideoHandoff;
   // 同步读取输出身份，供竖屏邻页在进入视口前拒绝已重建的旧就绪状态。
   final Object? Function(Player)? videoOutputIdentity;
+  final PlaybackSurfaceSample? Function(Player)? diagnosticSurface;
   late final bool _retainVideoOnSwitch;
   bool retainsVideoOutput() => _retainVideoOnSwitch;
   int? _failedSwitchIndex;
@@ -512,6 +540,7 @@ class PlaybackSession extends ChangeNotifier {
   void _buffering(bool buffering) {
     _stallTimer?.cancel();
     if (buffering) {
+      _videoDiagnostics.interruptFirstFrame();
       _stallTimer = Timer(const Duration(milliseconds: 500), () {
         if (_closed || !player.state.buffering) return;
         _stalled = true;
@@ -2498,6 +2527,7 @@ class PlaybackSession extends ChangeNotifier {
 
   Future<bool> seekTo(Duration target) async {
     if (!_usable || !ready) return false;
+    _videoDiagnostics.interruptFirstFrame();
     _cancelProgressWatchdogs();
     final ticket = ++_seekSequence;
     final generation = _generation;
@@ -2517,6 +2547,7 @@ class PlaybackSession extends ChangeNotifier {
     } catch (_) {
     } finally {
       if (!_closed && ticket == _seekSequence && generation == _generation) {
+        _videoDiagnostics.interruptFirstFrame();
         danmaku.endSeek(succeeded ? target : player.state.position);
       }
     }
@@ -2727,6 +2758,7 @@ class PlaybackSession extends ChangeNotifier {
     final interruptedSwitch = waitingForNext || _episodeGesture;
     _visible = visible;
     if (!visible) {
+      _videoDiagnostics.interruptFirstFrame();
       _preloader.clear();
       _playRequest++;
       _waitingNextRequest = null;
